@@ -41,7 +41,10 @@
 #include "freertos/task.h"
 
 #include "muse_board.h"
+#include "muse_lcd_touch_read.h"
 #include "muse_lvgl_hold.h"   /* every pause bounded (muse_lvgl_hold.h) */
+#include "muse_input.h"
+#include "muse_touch.h"
 #include "muse_link.h"
 #include "muse_ui.h"
 #include "muse_lcd_bands.h"
@@ -235,7 +238,8 @@ static lv_display_t *display_start(lv_indev_t **touch)
      * two tags go quiet. The display's own IO is SPI, not behind these. */
     esp_log_level_set("FT5x06", ESP_LOG_NONE);
     esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_NONE);
-    const esp_lv_adapter_touch_config_t tp_lvgl_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, s_tp);
+    esp_lv_adapter_touch_config_t tp_lvgl_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, s_tp);
+    tp_lvgl_cfg.callbacks.custom_touch_read = muse_lcd_touch_read;   /* a failed read is no lift */
     *touch = esp_lv_adapter_register_touch(&tp_lvgl_cfg);
     if (!*touch || esp_lv_adapter_start() != ESP_OK) {
         return NULL;
@@ -285,9 +289,14 @@ static unsigned poll_buttons(void)
     static bool down;
     static bool confirming;
     bool pressed = s_touch_indev && lv_indev_get_state(s_touch_indev) == LV_INDEV_STATE_PRESSED;
-    if (pressed && !down && muse_link_state() == MUSE_LINK_CONFIRM) {
+    /* The panel's own touch; a bench press (muse_touch_real false) only where injected input may talk, and as one
+     * made now: it never stands in for a finger on a release image, nor takes the finger's order. */
+    bool real = muse_touch_real();
+    if (pressed && !down && muse_link_state() == MUSE_LINK_CONFIRM && muse_input_talk_ok(real)) {
         confirming = true;
         ev |= MUSE_BTN_TALK_PRESS;
+        muse_input_press_seen_up(real ? muse_input_touch_press_seq()   /* the touch's last read with no finger */
+                                      : muse_input_touch_now());
     } else if (!pressed && down && confirming) {
         confirming = false;
         ev |= MUSE_BTN_TALK_RELEASE;

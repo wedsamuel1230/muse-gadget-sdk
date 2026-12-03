@@ -67,6 +67,10 @@ static const char *TAG = "board";
 #define AXP_ADDR 0x34
 #define AXP_PEK_STATUS 0x46    /* bit 1: short press, bit 0: long press; write to clear */
 #define AXP_BATT_MV_LSB 1.1f   /* 12-bit battery ADC: 1.1 mV per step */
+/* AXP192 reads (and the key's clear) on the input task's every poll: a working one takes well under a millisecond, and
+ * one that fails gives up this soon, so BtnB, read at each poll, and the touch panel on the same bus aren't left
+ * unread long enough to miss a tap. */
+#define AXP_TIMEOUT_MS 20
 
 #define MIC_CLK GPIO_NUM_0
 #define MIC_DATA GPIO_NUM_34
@@ -86,7 +90,7 @@ static bool s_mic_settled;     /* s_mic_dc set from a first read */
 
 static esp_err_t axp_read(uint8_t reg, uint8_t *buf, size_t len)
 {
-    return i2c_master_transmit_receive(s_axp, &reg, 1, buf, len, 1000);
+    return i2c_master_transmit_receive(s_axp, &reg, 1, buf, len, AXP_TIMEOUT_MS);
 }
 
 /* Read-modify-write one AXP192 register, setting the mask bits to value. */
@@ -112,7 +116,7 @@ static int pek_read(void)
     val &= 0x03;
     if (val) {
         uint8_t clear[2] = { AXP_PEK_STATUS, val };
-        if (i2c_master_transmit(s_axp, clear, sizeof(clear), 1000) != ESP_OK) {
+        if (i2c_master_transmit(s_axp, clear, sizeof(clear), AXP_TIMEOUT_MS) != ESP_OK) {
             return -1;
         }
     }
@@ -423,17 +427,34 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t 
 
 /* BtnB reports real held edges. The AXP192 reports completed short/long
  * presses instead: a short press is an aux click, and a long press requests
- * shutdown directly, before the PMU's ~4 s hardware cut. */
+ * shutdown directly, before the PMU's ~4 s hardware cut.
+ *
+ * Where each press was last seen up (muse_input_press_seen_up), as the
+ * pairing prompt's showing read before a read: BtnB at its last read out of
+ * the zone. A click is reported only at its release, and PEK has no level to
+ * read, so the press behind it may be seconds old: it began after the key's
+ * last event (a click or a long press) ended, and that event latched after
+ * the read before its report. So the first PEK click after a prompt is on
+ * show never confirms it (its press may have begun before), and the next one
+ * does: from a dark screen that's three clicks (the one that wakes it, one
+ * that confirms nothing, the confirm). With no key event since boot, no
+ * showing counts for a click. */
 static unsigned poll_buttons(void)
 {
+    static uint32_t btnb_up_seq, pek_read_seq, click_up_seq;
+    uint32_t seq = muse_link_prompt_seq();
     unsigned out = 0;
     int zone = tp_zone();
     if (zone >= 0) {
         bool pressed = zone == 1;
         if (pressed && !s_talk_pressed) {
             out |= MUSE_BTN_TALK_PRESS;
+            muse_input_press_seen_up(btnb_up_seq);
         } else if (!pressed && s_talk_pressed) {
             out |= MUSE_BTN_TALK_RELEASE;
+        }
+        if (!pressed) {
+            btnb_up_seq = seq;
         }
         s_talk_pressed = pressed;
     }
@@ -443,7 +464,12 @@ static unsigned poll_buttons(void)
             muse_input_request_power_off();
         } else if (pek & 0x02) {
             out |= MUSE_BTN_AUX_PRESS | MUSE_BTN_AUX_RELEASE;
+            muse_input_press_seen_up(click_up_seq);
         }
+        if (pek) {
+            click_up_seq = pek_read_seq;   /* the next press begins after this event, which latched after that read */
+        }
+        pek_read_seq = seq;
     }
     return out;
 }

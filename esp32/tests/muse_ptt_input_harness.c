@@ -122,6 +122,10 @@ bool muse_link_confirm_press(uint32_t up_seq) {
 }
 uint32_t muse_link_prompt_seq(void) { return 0; }   /* the press-before-the-prompt rule: test_pairing_fresh_press */
 void muse_link_prompt_read(uint32_t seq) { (void)seq; }
+void muse_link_prompt_touch_read(uint32_t seq) { (void)seq; }
+bool muse_link_touch_press(bool talk_key, uint32_t up_seq) {   /* a touch's: as the talk key's or a confirm key's */
+    return talk_key ? muse_link_confirm_press(up_seq) : muse_link_confirm_key_press(up_seq);
+}
 bool muse_menu_is_open(void) { return menu; }
 /* The passcode lock: unlocked unless a scenario locks it. lapse_due: "After 5 min" lapsed in the dark, applied at
  * the next press (muse_passcode_locked_at_press) or the UI's tick. */

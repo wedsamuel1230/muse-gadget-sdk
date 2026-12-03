@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def function(source, name):
-    match = re.search(r'(?:static )?void ' + name + r'\([^)]*\)\s*\{', source)
+    match = re.search(r'(?:static )?(?:void|bool) ' + name + r'\([^)]*\)\s*\{', source)
     start, pos, depth = match.start(), match.end(), 1
     while depth:
         depth += (source[pos] == '{') - (source[pos] == '}')
@@ -61,11 +61,13 @@ __attribute__((unused)) static int muse_link_state(void) { return link_state; }
 static bool link_press(void) { if (pending_pair) { confirmed++; return true; } return false; }
 /* The press-before-the-prompt rule: test_pairing_fresh_press. */
 static bool muse_link_confirm_press(uint32_t up_seq) { (void)up_seq; return link_press(); }
-static bool muse_link_confirm_key_press(uint32_t up_seq) { (void)up_seq; return link_press(); }
+static bool muse_link_touch_press(bool talk_key, uint32_t up_seq) { (void)talk_key; (void)up_seq; return link_press(); }
 __attribute__((unused)) static uint32_t muse_link_prompt_seq(void) { return 0; }
 static uint32_t muse_input_touch_press_seq(void) { return 0; }
+static uint32_t muse_input_touch_now(void) { return 0; }
 static atomic_uint s_touch_down_seq;
 static uint32_t s_up_seq;
+static bool s_up_touch;
 static bool muse_state_asleep(void) { return false; }
 static bool muse_menu_is_open(void) { return false; }
 #define MUSE_PASS_WHY_TALK 2
@@ -98,13 +100,14 @@ static int s_pair_code_obj, indev_obj;
 static void *s_pair_code = &s_pair_code_obj;
 static bool s_ok_down;
 static uint32_t s_ok_seq;   /* the setup prompt's showing at the tap's down (muse_link_prompt_seq) */
+static pair_ok_t s_ok_card;   /* the card the tap went down on */
 static lv_indev_t *lv_indev_active(void) { return (lv_indev_t *)&indev_obj; }
 static void lv_indev_get_point(lv_indev_t *indev, lv_point_t *pt) { (void)indev; pt->x = pt->y = 0; }
 static bool lv_obj_hit_test(void *obj, const lv_point_t *pt) { (void)obj; (void)pt; return true; }
 static void muse_input_press(int src) { (void)src; }
 static bool muse_input_talk_ok(bool real) { return real; }   /* a release image: the finger here is real */
 '''
-        code += function(source, 'muse_input_touch_down') + '\n' + function(source, 'muse_input_touch_talk') + '\n' + function(source, 'talk_input') + '\n' + function(source, 'talk_button')
+        code += function(source, 'muse_input_touch_down') + '\n' + function(source, 'muse_input_touch_talk') + '\n' + function(source, 'talk_confirm_press') + '\n' + function(source, 'talk_input') + '\n' + function(source, 'talk_button')
         ui = (ROOT / 'components/muse/muse_ui.c').read_text()
         code += '\n' + function(ui, 'on_touch_mic') + '\n' + function(ui, 'on_pair_ok') + '\n' + function(ui, 'on_any_press')
         code += r'''

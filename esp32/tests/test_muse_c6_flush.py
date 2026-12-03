@@ -121,6 +121,8 @@ static void (*registered_start)(lv_event_t *);
 static int token;
 static bool dma_active, waiter, notify_yield, fake_woken;
 static unsigned submitted, completed, gives, notifies, blocking_takes, drains, waits, early_skips;
+static unsigned display_faults;
+static void muse_display_fault(void) { display_faults++; }
 
 static void require(bool condition, const char *why)
 {
@@ -301,7 +303,98 @@ def build(directory, sanitized=False):
     return exe
 
 
+DRAW_PRELUDE = r'''
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_FAIL (-1)
+typedef struct { int unused; } lv_display_t;
+typedef struct esp_lcd_panel_t *esp_lcd_panel_handle_t;
+typedef struct {
+    esp_err_t (*custom_draw_bitmap)(lv_display_t *, esp_lcd_panel_handle_t, int, int, int, int, const void *, void *);
+} esp_lv_adapter_draw_bitmap_callbacks_t;
+static void require(bool ok, const char *why) {
+    if (!ok) { fprintf(stderr, "%s\n", why); exit(1); }
+}
+static unsigned display_faults, draws, flush_readies;
+static bool draw_fails, started;
+void muse_display_fault(void) { display_faults++; }
+static esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x0, int y0, int x1, int y1, const void *c) {
+    (void)p; (void)x0; (void)y0; (void)x1; (void)y1; (void)c;
+    draws++;
+    return draw_fails ? ESP_FAIL : ESP_OK;
+}
+static lv_display_t display;
+static lv_display_t *s_disp;
+static const int disp_cfg;
+static lv_display_t *esp_lv_adapter_register_display(const int *cfg) { (void)cfg; return &display; }
+static esp_lv_adapter_draw_bitmap_callbacks_t registered;
+static esp_err_t esp_lv_adapter_set_draw_bitmap_callbacks(lv_display_t *d, const esp_lv_adapter_draw_bitmap_callbacks_t *cbs,
+                                                         void *ctx) {
+    (void)ctx;
+    require(d == &display && !started, "draw callbacks set on another display or after the adapter started");
+    registered = *cbs;
+    return ESP_OK;
+}
+static esp_err_t esp_lv_adapter_start(void) { started = true; return ESP_OK; }
+'''
+
+DRAW_POSTLUDE = r'''
+static void *start(void) {
+    /* START */
+    return &display;
+}
+/* esp_lv_adapter 0.6.4's flush with TEAR_AVOID_MODE_NONE (display_bridge_v9_flush_default): the board's draw if it set
+ * one, else esp_lcd_panel_draw_bitmap; on an error it tells LVGL the flush is done itself. */
+static void adapter_flush(void) {
+    esp_err_t err = registered.custom_draw_bitmap
+                        ? registered.custom_draw_bitmap(&display, NULL, 0, 0, 8, 8, &display, NULL)
+                        : esp_lcd_panel_draw_bitmap(NULL, 0, 0, 8, 8, &display);
+    if (err != ESP_OK) flush_readies++;
+}
+int main(void) {
+    (void)s_disp;
+    require(start() != NULL, "display_start failed");
+    adapter_flush();
+    require(draws == 1 && !display_faults && !flush_readies, "a draw that works is no fault");
+    draw_fails = true;
+    adapter_flush();
+    require(draws == 2 && flush_readies == 1, "the adapter finishes a failed flush for LVGL");
+    require(display_faults == 1, "a failed draw is not counted as a display fault: the prompt would arm unseen");
+    puts("failed draw counted");
+    return 0;
+}
+'''
+
+
 class MuseC6FlushTests(unittest.TestCase):
+
+    def test_a_failed_draw_is_a_display_fault(self):
+        # The FNK0104B, Cardputer ADV, C6 1.8, AI Passport and ATK BOX/BOX2 draw through esp_lv_adapter's flush, which
+        # tells LVGL a flush whose draw failed is done: each board's real display registration, run against the
+        # adapter's flush, counts that failure as a display fault, so a prompt in that frame doesn't arm (muse_ui.c).
+        helper = (BOARD.parent / "muse_adapter_draw.h").read_text()
+        helper = helper[helper.index("static inline"):]
+        for name in ("board_fnk0104b.c", "board_m5stack_cardputer_adv.c", "board_waveshare_c6_18.c",
+                     "board_ai_passport.c", "board_atk_dnesp32s3_box.c", "board_atk_dnesp32s3_box2.c"):
+            with self.subTest(board=name):
+                source = (BOARD.parent / name).read_text()
+                start = function(source, "display_start")
+                begin = start.index("esp_lv_adapter_register_display(&disp_cfg);")
+                begin = start.rindex("\n", 0, begin) + 1
+                end = start.index("return NULL;", begin)
+                end = start.index("}", end) + 1
+                code = DRAW_PRELUDE + helper + DRAW_POSTLUDE.replace("/* START */", start[begin:end])
+                with tempfile.TemporaryDirectory(prefix="muse-adapter-draw-") as directory:
+                    src = Path(directory) / "draw.c"
+                    exe = Path(directory) / "draw"
+                    src.write_text(code)
+                    run(CC + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                              str(src), "-o", str(exe)])
+                    result = subprocess.run([str(exe)], text=True, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_actual_brightness_calls_use_recursive_adapter_lock(self):
         prelude = r'''

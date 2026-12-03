@@ -150,6 +150,15 @@ static atomic_uint s_touch_talk_events;
 static atomic_uint s_touch_up_seq, s_touch_press_seq, s_touch_down_seq;
 static bool s_touch_sampled_down;
 static uint32_t s_up_seq, s_key_up_seq;
+/* The talk press being handled is a touch's (s_up_seq from the touch's own reads): it counts once the touch has been
+ * read under the showing, never waiting for the keys' read (muse_link_touch_press). */
+static bool s_up_touch;
+
+static bool talk_confirm_press(void)
+{
+    return s_up_touch ? muse_link_touch_press(true, s_up_seq) : muse_link_confirm_press(s_up_seq);
+}
+
 /* The showing read before the last poll_buttons() call, and the oldest last-up showing a source reported for a press
  * in this one (muse_input_press_seen_up). */
 static uint32_t s_poll_seq;
@@ -886,8 +895,7 @@ static void talk_input(unsigned ev)
     if (!talk_down && !swallow && (ev & MUSE_BTN_TALK_PRESS)) {
         /* This board confirms pairing on its screen. */
         const bool screen_confirm = muse_board->pairing_on_screen;
-        const bool pairing_prompt = screen_confirm ? muse_link_state() == MUSE_LINK_CONFIRM
-                                                : muse_link_confirm_press(s_up_seq);
+        const bool pairing_prompt = screen_confirm ? muse_link_state() == MUSE_LINK_CONFIRM : talk_confirm_press();
         if (pairing_prompt) {
             if (screen_confirm && muse_state_asleep()) set_asleep(false, muse_board->talk_button);
             muse_state_poke();
@@ -1516,7 +1524,7 @@ static unsigned talk_key_filter(unsigned ev)
 #endif
     if (ev & MUSE_BTN_TALK_PRESS) {
         muse_state_poke();
-        if (muse_link_confirm_press(s_up_seq)) {
+        if (talk_confirm_press()) {
             /* confirmed a Muse app pairing: one press */
         } else if (muse_state_asleep()) {
             set_asleep(false, muse_board->talk_button);
@@ -1798,9 +1806,10 @@ static uint32_t s_armed_up;
 /* The showing armed last (s_arm_seq), and the sources not yet read under it (s_arm_wait: ARM_KEYS, the board's keys;
  * ARM_TOUCH, a real read of the touch panel). Each source's own read clears its part, on whatever task it runs: the
  * arming's, the input task's next poll, the next touch read. Each source arms on its own: the keys' read arms the
- * prompt for the keys (muse_link_prompt_read), so a touch panel that fails or sleeps never holds a key press back; a
- * real touch counts only from its own reads (muse_input_touch_sample), and one made now waits for the touch's read
- * (muse_input_touch_now). */
+ * prompt for the keys (muse_link_prompt_read), so a touch panel that fails or sleeps never holds a key press back,
+ * and the touch's read arms it for the touch (muse_link_prompt_touch_read), so a poll of the keys under way never
+ * holds a tap back; a real touch counts only from its own reads (muse_input_touch_sample), and one made now waits for
+ * the touch's read (muse_input_touch_now). */
 static portMUX_TYPE s_arm_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_arm_seq;
 static unsigned s_arm_wait;
@@ -1811,14 +1820,16 @@ static void arm_source_read(unsigned src, uint32_t seq)
 {
     portENTER_CRITICAL(&s_arm_lock);
     uint32_t arm = s_arm_seq;
-    bool keys = false;
+    bool read = false;
     if ((s_arm_wait & src) && !seq_before(seq, arm)) {
         s_arm_wait &= ~src;
-        keys = src & ARM_KEYS;
+        read = true;
     }
     portEXIT_CRITICAL(&s_arm_lock);
-    if (keys) {
+    if (read && src == ARM_KEYS) {
         muse_link_prompt_read(arm);
+    } else if (read) {
+        muse_link_prompt_touch_read(arm);
     }
 }
 
@@ -1894,36 +1905,53 @@ void muse_input_set_arm_touch_read(bool (*read)(void))
  * the input task's next poll. */
 #define ARM_READ_WAIT_MS 20
 
+/* The touch's read as a showing arms: now where it can be, else at its next real read. */
+static void arm_touch(uint32_t seq)
+{
+    if (!s_arm_touch_read || !s_arm_touch_read()) {
+        arm_source_read(ARM_TOUCH, seq);   /* no touch panel */
+    }
+}
+
 void muse_input_prompt_armed(void)
 {
     /* Every key, read now on this task under the new showing: a key up now counts as seen up after it, so its first
      * press confirms however late the input task polls next; one down stays a press from before. The showing takes a
      * key's press once the keys have been read under it with every debouncer resolved (arm_source_read; one that
      * hasn't resolves at the input task's next polls, at its debounce cadence). Before the input task starts nothing
-     * polls yet: its first poll reads them all after this showing. */
+     * polls yet: its first poll reads them all after this showing. The touch is read too, first if a poll under way
+     * holds the keys, so neither source's arming waits for the other's. */
     uint32_t seq = muse_link_prompt_seq();
     portENTER_CRITICAL(&s_arm_lock);
     s_arm_seq = seq;
     s_arm_wait = ARM_KEYS | ARM_TOUCH;
     portEXIT_CRITICAL(&s_arm_lock);
     bool keys = !s_input || !s_poll_lock;
+    bool touch_read = false;
     if (keys) {
         arm_source_read(ARM_KEYS, seq);
-    } else if (xSemaphoreTakeRecursive(s_poll_lock, pdMS_TO_TICKS(ARM_READ_WAIT_MS)) == pdTRUE) {
-        uint32_t up;
-        unsigned ev = poll_locked(&up);
-        if (ev) {
-            if (!s_armed_events || seq_before(up, s_armed_up)) {
-                s_armed_up = up;
-            }
-            s_armed_events |= ev;
+    } else {
+        bool locked = xSemaphoreTakeRecursive(s_poll_lock, 0) == pdTRUE;
+        if (!locked) {
+            arm_touch(seq);   /* a poll under way holds the keys: the touch never waits for it */
+            touch_read = true;
+            locked = xSemaphoreTakeRecursive(s_poll_lock, pdMS_TO_TICKS(ARM_READ_WAIT_MS)) == pdTRUE;
         }
-        keys = !s_armed_events;
-        xSemaphoreGiveRecursive(s_poll_lock);
+        if (locked) {
+            uint32_t up;
+            unsigned ev = poll_locked(&up);
+            if (ev) {
+                if (!s_armed_events || seq_before(up, s_armed_up)) {
+                    s_armed_up = up;
+                }
+                s_armed_events |= ev;
+            }
+            keys = !s_armed_events;
+            xSemaphoreGiveRecursive(s_poll_lock);
+        }
     }
-    /* The touch: read now where it can be, else at its next real read. The keys never wait for it. */
-    if (!s_arm_touch_read || !s_arm_touch_read()) {
-        arm_source_read(ARM_TOUCH, seq);   /* no touch panel */
+    if (!touch_read) {
+        arm_touch(seq);   /* the keys never wait for it */
     }
     if (!keys) {
         /* A poll under way didn't end in time (the input task's next poll, at once, is the keys' read for this
@@ -1963,16 +1991,19 @@ static void input_task(void *arg)
         /* Where each talk press was last seen up (s_up_seq): a key's, as above; a hold on the face, and a
          * touch's, at its touch-down's last released read. */
         s_up_seq = (keys & MUSE_BTN_TALK_HELD) ? atomic_load(&s_touch_down_seq) : up;
+        s_up_touch = keys & MUSE_BTN_TALK_HELD;
         unsigned ev = talk_key_filter(keys);
         unsigned touch = atomic_exchange(&s_touch_talk_events, 0);
         if (touch & MUSE_BTN_TALK_PRESS) {
             s_up_seq = atomic_load(&s_touch_down_seq);
+            s_up_touch = true;
         }
 #if !CONFIG_MUSE_UI_FREEINK
         if (muse_board->poll_capacitive_touch) {
             unsigned pad = poll_capacitive_input();
             if ((pad & MUSE_BTN_TALK_PRESS) && !(touch & MUSE_BTN_TALK_PRESS)) {
                 s_up_seq = 0;   /* a pad keeps no up evidence: its press confirms no prompt */
+                s_up_touch = false;
             }
             touch = pad_and_screen_talk(pad, touch);
         }

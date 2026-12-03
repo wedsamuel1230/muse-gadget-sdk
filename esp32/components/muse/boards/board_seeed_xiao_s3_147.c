@@ -123,10 +123,13 @@ static esp_err_t init(void)
     return i2c_master_bus_add_device(bus, &touch_cfg, &s_touch);
 }
 
+/* Reads in a row that fail before a press the panel can no longer read ends, as lost (it clicks nothing). */
+#define TOUCH_LOST_READS 3
+
 static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
-    (void)indev;
     static bool pressed;
+    static int failed;
     uint8_t reg = 0x01, report[14];
     uint16_t x, y;
     /* Match the vendor's STOP between selecting the register and reading it.
@@ -134,9 +137,17 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
     bool read = i2c_master_transmit(s_touch, &reg, 1, 20) == ESP_OK &&
                 i2c_master_receive(s_touch, report, sizeof(report), 20) == ESP_OK;
     if (!read) {
-        muse_input_touch_unread();   /* not read: neither a lift nor a touch for pairing's order */
-        pressed = false;
-    } else if (xiao_147_touch_decode(report, sizeof(report), &x, &y)) {
+        muse_input_touch_unread();   /* not read: neither a lift nor a touch for pairing's order; the press stays */
+        if (pressed && ++failed >= TOUCH_LOST_READS) {
+            if (lv_indev_active() == indev) lv_indev_wait_release(indev);
+            pressed = false;
+        }
+        data->point = s_touch_point;
+        data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    failed = 0;
+    if (xiao_147_touch_decode(report, sizeof(report), &x, &y)) {
         pressed = true;
         s_touch_point.x = x;
         s_touch_point.y = y;

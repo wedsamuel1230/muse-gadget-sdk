@@ -203,7 +203,15 @@ static esp_err_t tp_read(esp_lcd_touch_handle_t tp, esp_lcd_touch_point_data_t *
     points[0] = s_tp_point;
     *count = s_tp_cache.down;
     uint32_t up_seq = s_tp_cache.up_seq, read_seq = s_tp_cache.read_seq;
+    lv_indev_t *indev = lv_indev_active();   /* LVGL's read of this panel, or NULL (the arming's) */
+    bool lost = s_tp_cache.lost && indev;
+    if (lost) {
+        s_tp_cache.lost = false;
+    }
     taskEXIT_CRITICAL(&s_tp_lock);
+    if (lost) {
+        lv_indev_wait_release(indev);   /* ended by failed polls: no click */
+    }
     /* The last poll's, not a read now: it counts as up only after the showing read before that poll, and the touch
      * counts as read under a showing only once a poll under it has worked (the keys don't wait for it). */
     muse_input_touch_cached(up_seq, read_seq);

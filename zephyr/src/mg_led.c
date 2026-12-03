@@ -16,9 +16,14 @@
 
 #include "mg_led.h"
 
+#include <errno.h>
+
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include "mg_app.h"
+#include "mg_button.h"
 
 LOG_MODULE_REGISTER(mg_led, CONFIG_MG_LOG_LEVEL);
 
@@ -28,6 +33,11 @@ static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 #else
 #define HAVE_LED 0
 #endif
+/* The cue has an output that can show it: led0 set up as an output, or the
+ * board's own cue output (mg_board_cue_ready(): an RGB LED, a PWM channel, a
+ * driver chip). Without either nothing shows a prompt's cue, so no prompt
+ * ever shows and no press confirms one (fail closed). */
+static bool led0_ok, board_cue_ok, led_ok;
 
 /* An assistant turn without another assistant_state falls back to idle
  * (mgcommands.h: 120 s, for tool gaps). */
@@ -70,14 +80,33 @@ const char *mg_led_link_name(enum mg_led_link l)
 	return l < ARRAY_SIZE(LINK_NAMES) ? LINK_NAMES[l] : "?";
 }
 
+__weak bool mg_board_cue_ready(void)
+{
+	return false;
+}
+
+__weak int mg_board_cue_set(bool on)
+{
+	ARG_UNUSED(on);
+	return -ENOTSUP;
+}
+
+/* The frame goes to every output the cue has: written when at least one of
+ * them took it (the cue shows there). With no output nothing took it, so no
+ * frame counts as shown: no prompt shows and the capture light is never
+ * lit, so no capture starts. */
 static int out(bool on)
 {
+	int rc = -ENODEV;
 #if HAVE_LED
-	return gpio_pin_set_dt(&led, on);
-#else
-	ARG_UNUSED(on);
-	return 0;
+	if (led0_ok && gpio_pin_set_dt(&led, on) == 0) {
+		rc = 0;
+	}
 #endif
+	if (board_cue_ok && mg_board_cue_set(on) == 0) {
+		rc = 0;
+	}
+	return rc;
 }
 
 /* The capture light is actually on (the light
@@ -127,6 +156,7 @@ static void tick_fn(struct k_work *w)
 	ARG_UNUSED(w);
 	if (atomic_get(&dark)) {
 		out(false);
+		(void)mg_button_prompt_ready(MG_BUTTON_PROMPT_NONE);
 		return;
 	}
 	/* What the callers asked for since the last tick. */
@@ -180,6 +210,9 @@ static void tick_fn(struct k_work *w)
 		LOG_INF("mg.led: command over");
 	}
 	if (buzz_until > now) {
+		/* The buzz's solid light covers a prompt's cue: no press counts
+		 * for it, and its return begins a new showing. */
+		(void)mg_button_prompt_ready(MG_BUTTON_PROMPT_NONE);
 		out(true);
 		k_work_reschedule(&tick, K_MSEC(buzz_until - now));
 		return;
@@ -192,8 +225,19 @@ static void tick_fn(struct k_work *w)
 		.heartbeat = IS_ENABLED(CONFIG_MG_LED_IDLE_HEARTBEAT),
 	};
 	const struct mg_led_pattern *p = mg_led_pick(&in);
+	enum mg_button_prompt prompt = p == mg_led_setup_prompt_pattern()    ? MG_BUTTON_PROMPT_SETUP
+				       : p == mg_led_update_prompt_pattern() ? MG_BUTTON_PROMPT_UPDATE
+									     : MG_BUTTON_PROMPT_NONE;
 
-	if (p != pat) {
+	if (!led_ok) {
+		prompt = MG_BUTTON_PROMPT_NONE; /* no cue output: nothing shows its cue */
+	}
+	int wait = mg_button_prompt_ready(prompt);
+
+	/* A new showing starts its cue's pattern over, so its first frame is
+	 * lit (both prompts' patterns begin lit), even on the pattern already
+	 * playing (a takeover, the cue back after a cover). */
+	if (p != pat || wait == MG_BUTTON_PROMPT_BEGINS) {
 		pat = p;
 		pat_start = now;
 		if (p != logged) {
@@ -204,6 +248,12 @@ static void tick_fn(struct k_work *w)
 	uint32_t t = (uint32_t)(now - pat_start);
 	bool on = mg_led_pattern_on(pat, t);
 	int rc = out(on);
+
+	/* Its showing begins only with that frame lit and written, and then
+	 * the button's read of each key and its marker in the input stream, in
+	 * this work item (mg_button.c); a failed write later ends it. */
+	int retry = mg_button_prompt_shown(prompt,
+					   rc == 0 && (on || wait != MG_BUTTON_PROMPT_BEGINS));
 	bool capturing = (in.flags & (MG_LED_STREAMING | MG_LED_RECORDING)) != 0;
 
 	if (!capturing) {
@@ -217,6 +267,7 @@ static void tick_fn(struct k_work *w)
 	next = soonest(next, face_until ? face_until - now : -1);
 	next = soonest(next, event_until ? event_until - now : -1);
 	next = soonest(next, command_until ? command_until - now : -1);
+	next = soonest(next, retry > 0 ? retry : -1);
 	if (next >= 0) {
 		k_work_reschedule(&tick, K_MSEC(MAX(next, 1)));
 	}
@@ -301,6 +352,7 @@ void mg_led_shutdown(void)
 	atomic_set(&dark, 1);
 	(void)k_work_cancel_delayable(&tick);
 	out(false);
+	mg_button_prompts_hidden(); /* dark: no prompt shows; its return begins a new showing */
 }
 
 void mg_led_resume(void)
@@ -313,9 +365,9 @@ void mg_led_init(void)
 {
 	k_work_init_delayable(&tick, tick_fn);
 #if HAVE_LED
-	if (gpio_is_ready_dt(&led)) {
-		gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
-	}
+	led0_ok = gpio_is_ready_dt(&led) && gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE) == 0;
 #endif
+	board_cue_ok = mg_board_cue_ready();
+	led_ok = led0_ok || board_cue_ok;
 	k_work_reschedule(&tick, K_NO_WAIT);
 }

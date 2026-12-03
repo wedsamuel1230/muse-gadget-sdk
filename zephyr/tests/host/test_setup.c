@@ -1045,6 +1045,10 @@ static void test_resetup_setup_mode(void)
 	stop_at_prompt = false;
 	host_setup_mode = false;
 	host_disconnects = 0;
+	/* A talk press from before the prompt (its key not seen up while the
+	 * cue showed) neither confirms nor dismisses it; the next one does. */
+	CHECK(mg_setup_button_at(true, false));
+	CHECK(mg_setup_confirm_pending() && host_pair_led && no_more());
 	CHECK(mg_setup_button(true)); /* the talk key: not a talk turn */
 	CHECK(!host_pair_led);
 	CHECK(status_is(app_recv_enc(), "pairing_confirm_timeout"));

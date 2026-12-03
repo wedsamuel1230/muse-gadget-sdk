@@ -99,6 +99,21 @@ uint32_t mg_board_reset_cause(uint32_t hw);
  * it's never push-to-talk and its release is swallowed. real: the button's
  * GPIO; injected_counts: this build takes an injected press. In SAFE too. */
 bool mg_board_press_take(bool real, bool injected_counts);
+/* CONFIG_MG_UPDATE_KEY: the update key's pin now (1 down, 0 up, negative if
+ * the read failed; weak: -ENOTSUP, no read). Called on the system work queue
+ * right after a prompt's cue first lights, and at its frames (and the talk key's
+ * edges) until the key reads up, so read the pin only (gpio-keys owns it): never configure it, sleep or
+ * wait. A key read down, or a failed read, gets no up evidence there: its
+ * release does, so the next press counts (mg_input_policy.h). Without it the
+ * key's debounced state alone decides at the cue. */
+int mg_board_update_key_level(void);
+/* The board's own output for the LED's cues (an RGB LED, a PWM channel, a
+ * driver chip), beside led0 or instead of it: ready (weak, false) once it can
+ * show them, set at each frame of the tick (weak, -ENOTSUP), on the system
+ * work queue; 0 when the frame went out. A board with neither led0 nor a
+ * ready cue output shows no prompt's cue, so no prompt ever shows. */
+bool mg_board_cue_ready(void);
+int mg_board_cue_set(bool on);
 /* The board's own update path is live on this connection (weak, false): its
  * transfer moving, or a press admitted it, never its prompt alone
  * (mg_reach_update_live()); the link then counts as reachable

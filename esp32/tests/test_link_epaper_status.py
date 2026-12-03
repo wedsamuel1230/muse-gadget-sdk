@@ -22,6 +22,262 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+EPD_TASK_HARNESS = r"""
+#include <assert.h>
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "led_status.h"
+#define CONFIG_HOMEHUB_BUTTON_LABEL "BOOT"
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_FAIL (-1)
+typedef unsigned TickType_t;
+#define pdTRUE 1
+#define portMAX_DELAY 0xffffffffu
+#define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
+typedef int *SemaphoreHandle_t;
+static int locks, panel_held, lock_held, mutex_held;
+static SemaphoreHandle_t s_panel_lock = &panel_held, s_lock = &lock_held, s_mutex = &mutex_held;
+/* Another task's step, run as the next lock is let go (racing), or, once the display has asked whether the prompt
+ * is armed, at the first lock taken or let go with s_lock and s_mutex both free (racing_free: where another task could
+ * take them). */
+static void (*racing)(void), (*racing_free)(void);
+static bool race_at_next_give, race_when_free;
+static void race_if_free(void) {
+    if (race_when_free && racing_free && !lock_held && !mutex_held) {
+        void (*r)(void) = racing_free;
+        racing_free = NULL;
+        race_when_free = false;
+        r();
+    }
+}
+static void xSemaphoreTake(SemaphoreHandle_t m, TickType_t t) {
+    (void)t;
+    race_if_free();
+    (*m)++;
+    locks++;
+}
+static void xSemaphoreGive(SemaphoreHandle_t m) {
+    (*m)--;
+    locks--;
+    if (race_at_next_give && racing) {
+        void (*r)(void) = racing;
+        racing = NULL;
+        race_at_next_give = false;
+        r();
+    }
+    race_if_free();
+}
+typedef void *TaskHandle_t;
+static TaskHandle_t s_task;
+static int notifies;
+static void xTaskNotifyGive(TaskHandle_t t) { (void)t; notifies++; }
+typedef int stack_monitor_t;
+#define STACK_MONITOR_INIT 0
+static void stack_monitor_poll(stack_monitor_t *s) { (void)s; }
+#define STATUS_SETTLE_MS 1500
+#define FULL_REFRESH_EVERY 10
+#define EPD_FRAME_BYTES 8
+static uint8_t frame[EPD_FRAME_BYTES], shown[EPD_FRAME_BYTES], canvas[EPD_FRAME_BYTES];
+static uint8_t *s_frame = frame, *s_shown = shown, *s_canvas = canvas;
+static size_t s_canvas_bytes = sizeof(canvas);
+/* The panel: each refresh, whether it fails, and another task's step run while it is under way. */
+static int refreshes;
+static bool refresh_fails;
+static void (*during_refresh)(void);
+static esp_err_t update(const uint8_t *f, const uint8_t *prev, bool full);
+static struct { int title_y, title_max_scale, status_y, status_scale;
+                esp_err_t (*update)(const uint8_t *, const uint8_t *, bool); bool slow; } panel = {0, 1, 10, 1, update,
+                                                                                                  false},
+    *s_panel = &panel;
+static esp_err_t update(const uint8_t *f, const uint8_t *prev, bool full) {
+    (void)f; (void)prev; (void)full;
+    refreshes++;
+    if (during_refresh) {
+        void (*d)(void) = during_refresh;
+        during_refresh = NULL;
+        d();
+    }
+    return refresh_fails ? ESP_FAIL : ESP_OK;
+}
+static void draw_character(void) {}
+static void draw_text(const char *t, int y, int scale) { (void)t; (void)y; (void)scale; }
+static void epd_dither(void) {}
+static int s_fast_refreshes = FULL_REFRESH_EVERY;
+static bool s_image_mode, s_image_dirty, s_status_drawn, s_refreshing, s_bench, s_drawn_bench;
+static const char *s_drawn_label;
+static char s_drawn_title[48], s_title[48];
+static led_state_t s_state = LED_STATE_BOOT;
+/* Link (link_pairing.c): the prompt armed, and the armings reported on the panel (a report again is nothing new; a
+ * hiding undoes it, and a report whose epoch a hiding has passed is stale). A race armed (racing) runs as soon as the
+ * display has read the epoch, before its report. */
+static bool armed, reported;
+static int presented;
+static uint32_t hide_epoch;
+static bool link_pairing_confirmation_armed(void) {
+    race_when_free = racing_free != NULL;
+    return armed;
+}
+static uint32_t link_pairing_prompt_epoch(void) { race_at_next_give = racing != NULL; return hide_epoch; }
+static void link_pairing_prompt_presented_at(uint32_t epoch) {
+    if (epoch != hide_epoch) return;
+    presented += armed && !reported;
+    reported = armed;
+}
+static void link_pairing_prompt_hidden(void) { hide_epoch++; reported = false; }
+static bool s_ready = true;
+#define EPD_W 4
+#define EPD_H 2
+#define EPD_COLOR 0
+static uint16_t rgb565_from_be(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+static uint8_t luma565(uint16_t px) { return (uint8_t)px; }
+@LABEL@
+/* The task's waits: each top-level one runs the next step (notified, or a timeout); the settle waits find nothing. */
+typedef struct { void (*run)(void); bool notified; } step_t;
+static const step_t *steps;
+static int step, nsteps;
+static TickType_t waited;
+static jmp_buf done;
+static uint32_t ulTaskNotifyTake(int clear, TickType_t ticks) {
+    (void)clear;
+    if (ticks == STATUS_SETTLE_MS) return 0;
+    waited = ticks;
+    if (step == nsteps) longjmp(done, 1);
+    const step_t *s = &steps[step++];
+    s->run();
+    return s->notified;
+}
+@TASK@
+@IMAGE@
+@SET_STATE@
+static const char *confirm(void) { return status_label(LED_STATE_PAIRING_CONFIRM_REQUIRED); }
+/* An image on the panel, then a phone's first setup asks for the press. */
+static void ask_over_image(void) {
+    s_image_mode = s_image_dirty = true;
+    s_state = LED_STATE_PAIRING_CONFIRM_REQUIRED;
+    armed = true;
+    reported = false;
+}
+static void drawn_over_image(void) {
+    assert(!s_image_mode && s_drawn_label == confirm() && presented == 1 && waited == portMAX_DELAY);
+    s_state = LED_STATE_BLE_CONNECTED;   /* a status comes in while the prompt waits */
+}
+static void kept(void) {
+    assert(s_drawn_label == confirm() && waited == 8000);   /* held: looked at again till the prompt is over */
+    armed = false;                                          /* it's over (the press, or the phone gave up) */
+}
+static void over(void) { assert(s_drawn_label == status_label(LED_STATE_BLE_CONNECTED) && waited == portMAX_DELAY); }
+/* A refresh of the prompt that fails: it isn't on the panel, so no press counts, and it's drawn again on a timer. */
+static void ask_failing(void) {
+    s_state = LED_STATE_PAIRING_CONFIRM_REQUIRED;
+    armed = refresh_fails = true;
+    reported = false;
+}
+static void failed(void) {
+    assert(presented == 1 && !s_status_drawn && waited == 1000);
+    refresh_fails = false;
+}
+static void retried(void) { assert(presented == 2 && s_drawn_label == confirm() && waited == portMAX_DELAY); }
+/* An image lands just after the task found the prompt on the panel, before its report: the report is stale, so the
+ * prompt isn't armed under the image; the task draws it back over the image, and that report arms it. */
+static void image_now(void) {
+    static const uint16_t px[2] = {0};
+    assert(led_status_draw_rect(0, 0, 2, 1, px) && s_image_mode);
+}
+static void ask_racing_an_image(void) {
+    s_state = LED_STATE_PAIRING_CONFIRM_REQUIRED;
+    armed = true;
+    reported = false;
+    s_status_drawn = false;
+    racing = image_now;
+}
+static void raced(void) { assert(presented == 2 && !reported && s_image_mode && !racing); }
+static void drawn_back(void) { assert(presented == 3 && !s_image_mode && s_drawn_label == confirm()); }
+/* The prompt ends and the status moves on, and a new session's prompt is asked for just as the task has read that
+ * status: it isn't reported on show over the card replacing the old prompt's, and is drawn and presented next. */
+static void new_prompt(void) {
+    armed = true;
+    reported = false;
+    led_status_set_state(LED_STATE_PAIRING_CONFIRM_REQUIRED);
+}
+static void over_then_asked_again(void) {
+    armed = reported = false;
+    s_state = LED_STATE_AUTH_OK;
+    racing_free = new_prompt;
+    notifies = 0;
+}
+static void not_over_the_old_card(void) {
+    assert(!racing_free && s_drawn_label == status_label(LED_STATE_AUTH_OK));
+    assert(!reported && presented == 3 && notifies > 0);
+}
+static void presented_on_its_card(void) { assert(presented == 4 && reported && s_drawn_label == confirm()); }
+/* A slow panel (a refresh of tens of seconds): a setup connection draws nothing, so the prompt that follows starts its
+ * refresh at once and takes a press once that is done, one refresh after it was asked for. */
+static int refreshes_at_ask;
+static void not_yet(void) { assert(!reported); }   /* a press while the prompt's refresh runs confirms nothing */
+static void slow_advertising(void) {
+    armed = reported = false;
+    panel.slow = true;
+    s_state = LED_STATE_BLE_ADVERTISING;
+}
+static void slow_connected(void) {
+    assert(s_drawn_label == status_label(LED_STATE_BLE_ADVERTISING));
+    refreshes_at_ask = refreshes;
+    led_status_set_state(LED_STATE_BLE_CONNECTED);
+}
+static void slow_asked(void) {
+    assert(refreshes == refreshes_at_ask && s_drawn_label == status_label(LED_STATE_BLE_ADVERTISING));
+    armed = true;
+    reported = false;
+    during_refresh = not_yet;
+    led_status_set_state(LED_STATE_PAIRING_CONFIRM_REQUIRED);
+}
+static void slow_presented(void) {
+    assert(presented == 5 && reported && refreshes == refreshes_at_ask + 1 && !during_refresh);
+}
+/* The phone gives up and the panel goes back to advertising; the next setup's prompt comes during that refresh. A
+ * press then confirms nothing, and none during the prompt's own refresh either, which starts once that one is done:
+ * the prompt takes a press only once its own refresh is done. */
+static void prompt_lands(void) {
+    armed = true;
+    reported = false;
+    refreshes_at_ask = refreshes;
+    led_status_set_state(LED_STATE_PAIRING_CONFIRM_REQUIRED);
+}
+static void slow_gave_up(void) {
+    armed = reported = false;
+    s_state = LED_STATE_BLE_ADVERTISING;
+    during_refresh = prompt_lands;
+}
+static void behind(void) {
+    assert(s_drawn_label == status_label(LED_STATE_BLE_ADVERTISING) && !reported && presented == 5 && !during_refresh);
+    during_refresh = not_yet;
+}
+static void slow_behind_presented(void) {
+    assert(presented == 6 && reported && s_drawn_label == confirm() && refreshes == refreshes_at_ask + 1);
+    assert(!during_refresh);
+}
+int main(void) {
+    static const step_t script[] = {
+        {ask_over_image, true}, {drawn_over_image, true}, {kept, false}, {over, false},
+        {ask_failing, true}, {failed, false}, {retried, false},
+        {ask_racing_an_image, true}, {raced, true}, {drawn_back, false},
+        {over_then_asked_again, true}, {not_over_the_old_card, true}, {presented_on_its_card, false},
+        {slow_advertising, true}, {slow_connected, true}, {slow_asked, true}, {slow_presented, false},
+        {slow_gave_up, true}, {behind, true}, {slow_behind_presented, false},
+    };
+    steps = script;
+    nsteps = (int)(sizeof(script) / sizeof(script[0]));
+    if (!setjmp(done)) epd_task(NULL);
+    assert(step == nsteps && !locks);
+    return 0;
+}
+"""
+
+
 class LinkEpaperStatusTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -45,6 +301,28 @@ class LinkEpaperStatusTest(unittest.TestCase):
         if compiled.returncode:
             raise AssertionError(compiled.stdout + compiled.stderr)
         cls.out = out
+
+    def test_the_setup_prompt_takes_the_panel_until_it_is_on_it(self):
+        # The status task (epd_task) with the panel and Link faked: a setup prompt waiting for its press is drawn over
+        # an image and over a status that came in meanwhile, takes its press only once its refresh is done, and a
+        # refresh that failed is tried again on a timer rather than leaving it unshown.
+        source = (ROOT / "main/epaper_status.c").read_text()
+        label = source[source.index("static const char *status_label("):]
+        label = label[:label.index("\n}\n") + 3]
+        task = source[source.index("// The pairing prompt is on the panel"):source.index("// ---- led_status.h")]
+        image = source[source.index("// An image is going on the panel"):source.index("static bool draw_done(")]
+        set_state = source[source.index("void led_status_set_state("):source.index("void led_status_set_bench(")]
+        harness = self.out / "epd_task.c"
+        harness.write_text(EPD_TASK_HARNESS.replace("@LABEL@", label).replace("@TASK@", task)
+                           .replace("@IMAGE@", image).replace("@SET_STATE@", set_state))
+        cc = shlex.split(os.environ.get("CC", "cc"))
+        binary = self.out / "epd_task"
+        compiled = subprocess.run([*cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                                   "-I", str(ROOT / "main"), str(harness), "-o", str(binary)],
+                                  capture_output=True, text=True)
+        self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+        result = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_pixels(self):
         result = subprocess.run([str(self.out / "epaper.exe")], capture_output=True, text=True)

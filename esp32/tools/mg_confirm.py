@@ -36,7 +36,10 @@ serial console:
 
 Both print "@pair.pending" when a confirmation starts waiting, and answer
 ">pair.confirm" with "@pair.confirm confirmed", or "@pair.confirm none" if
-nothing was waiting (never push-to-talk). A release build of either answers
+nothing was waiting (never push-to-talk). The ESP32 answers "@pair.confirm
+consumed" when the press was taken but confirmed nothing (the prompt not on
+show yet, a dark screen it woke), and the press is tried again until the
+prompt's deadline, the phone's 60 s, or --secs, whichever comes first. A release build of either answers
 "@pair.confirm disabled": only the button confirms there. The console is the USB cable, so
 this asks for the same physical access as the button.
 
@@ -62,8 +65,11 @@ import redact  # noqa: E402  (tools/redact.py: the console log never keeps a sec
 PENDING = b"@pair.pending"
 COMMAND = b">pair.confirm\n"
 CONFIRMED = b"@pair.confirm confirmed"
+CONSUMED = b"@pair.confirm consumed"
 NONE = b"@pair.confirm none"
 DISABLED = b"@pair.confirm disabled"
+# How long a setup prompt waits for its press: the phone's give-up time (pairing_ready's confirm_timeout_seconds).
+CONFIRM_TIMEOUT_S = 60.0
 
 
 class ConfirmDisabled(RuntimeError):
@@ -163,34 +169,57 @@ class Console:
             return False
 
 
-def answer(console: Console, timeout: float) -> bool | None:
-    """Send ">pair.confirm"; True if confirmed, False for "none", None for no answer.
-    Raises ConfirmDisabled if the build doesn't take the line."""
+def answer(console: Console, timeout: float) -> str | None:
+    """Send ">pair.confirm"; the answer, "confirmed", "consumed" (taken, but it
+    confirmed nothing) or "none", or None for no answer. Raises
+    ConfirmDisabled if the build doesn't take the line."""
     if not console.send(COMMAND):
         return None
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        for ln in console.read_lines():
+        for ln in console.read_lines(min(0.05, end - time.monotonic())):
             if CONFIRMED in ln:
-                return True
+                return "confirmed"
+            if CONSUMED in ln:
+                return "consumed"
             if NONE in ln:
-                return False
+                return "none"
             if DISABLED in ln:
                 raise ConfirmDisabled()
     return None
 
 
+def _confirm(console: Console, tries: float, until_none: bool, stop: float | None = None) -> str | None:
+    """Answer until confirmed, for `tries` seconds; with until_none, stop at the
+    first "none" (nothing waits any more). Once a press was taken but confirmed
+    nothing ("consumed"), a prompt waits: press again until its deadline,
+    CONFIRM_TIMEOUT_S after that answer, or until "none" says it's over. Never
+    past `stop` (a time.monotonic() value), the caller's own end."""
+    end = time.monotonic() + tries
+    if stop is not None:
+        end = min(end, stop)
+    result = None
+    waiting = False
+    while time.monotonic() < end:
+        result = answer(console, min(2.0, end - time.monotonic()))
+        if result == "confirmed" or (result == "none" and (until_none or waiting)):
+            break
+        if result == "consumed" and not waiting:
+            waiting = True
+            end = max(end, time.monotonic() + CONFIRM_TIMEOUT_S)
+            if stop is not None:
+                end = min(end, stop)
+        time.sleep(max(0.0, min(0.3, end - time.monotonic())))
+    return result
+
+
 def confirm_now(port: str, tries: float = 5.0, log: str | None = None) -> bool:
     """Confirm the setup waiting now, retrying "none" for `tries` seconds (the
-    firmware notices confirm_required a moment after the client sees it)."""
+    firmware notices confirm_required a moment after the client sees it) and
+    "consumed" until the prompt's deadline (it shows a moment after that)."""
     console = Console(port, log)
     try:
-        end = time.monotonic() + tries
-        while time.monotonic() < end:
-            if answer(console, 2.0):
-                return True
-            time.sleep(0.3)
-        return False
+        return _confirm(console, tries, until_none=False) == "confirmed"
     finally:
         console.close()
 
@@ -206,22 +235,23 @@ def watch(port: str, count: int, secs: float, log: str | None = None, out=_say) 
     end = time.monotonic() + secs
     try:
         while time.monotonic() < end:
-            for ln in console.read_lines():
+            for ln in console.read_lines(min(0.05, end - time.monotonic())):
                 if PENDING not in ln:
                     continue
                 try:
-                    result = answer(console, 3.0)
+                    result = _confirm(console, CONFIRM_TIMEOUT_S, until_none=True, stop=end)
                 except ConfirmDisabled as e:
                     out(str(e))
                     return 2
-                if result:
+                if result == "confirmed":
                     done += 1
                     out(f"confirmed setup ({done})")
                     if count and done >= count:
                         return 0
                 else:
                     out("setup was waiting, but the confirmation didn't take: "
-                        + ("nothing pending" if result is False else "no answer"))
+                        + {"none": "nothing pending", "consumed": "the press confirmed nothing"}.get(
+                            result, "no answer"))
         return 0 if count == 0 else 1
     finally:
         console.close()

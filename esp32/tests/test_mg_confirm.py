@@ -28,6 +28,7 @@ import time
 import tty
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -38,7 +39,7 @@ ZEPHYR = ROOT.parent / "zephyr"
 
 class Board(threading.Thread):
     """A gadget's console on the far side of a pty: prints `lines`, then answers each
-    ">pair.confirm" with the next of `answers` ("confirmed" or "none")."""
+    ">pair.confirm" with the next of `answers` ("confirmed", "consumed" or "none")."""
 
     def __init__(self, master: int, lines: list[str], answers: list[str]):
         super().__init__(daemon=True)
@@ -93,6 +94,59 @@ class MgConfirmTest(unittest.TestCase):
         b = self.board(["I (10) boot", "bench: keys d (talk down)"], [])
         self.assertEqual(mg_confirm.watch(self.port, 1, 0.6, out=lambda _: None), 1)
         self.assertEqual(b.commands, [])
+
+    def test_a_press_taken_but_not_confirming_is_never_reported_as_confirmed(self) -> None:
+        # The prompt not on show yet: the press is the prompt's but confirms nothing, and is tried again.
+        b = self.board(["@pair.pending"], ["consumed", "confirmed"])
+        out = []
+        self.assertEqual(mg_confirm.watch(self.port, 1, 5.0, out=out.append), 0)
+        self.assertEqual(b.commands, [b">pair.confirm", b">pair.confirm"])
+        self.assertEqual(out, ["confirmed setup (1)"])
+
+    def test_a_prompt_is_pressed_again_until_its_deadline(self) -> None:
+        # A prompt that keeps taking the press without confirming (shown late, a dark screen woken first) waits
+        # for the phone's 60 s, so the tool presses again till then, not for a few seconds. The clock is
+        # simulated: each wait passes in a twentieth of its time.
+        b = self.board(["@pair.pending"], ["consumed"] * 20 + ["confirmed"])
+        clock = [time.monotonic()]
+        real_sleep = time.sleep
+
+        def sleep(secs: float) -> None:
+            real_sleep(secs / 20)
+            clock[0] += secs
+
+        out = []
+        with mock.patch.object(mg_confirm.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(mg_confirm.time, "sleep", sleep):
+            start = clock[0]
+            self.assertEqual(mg_confirm.watch(self.port, 1, 120.0, out=out.append), 0)
+        self.assertEqual(out, ["confirmed setup (1)"])
+        self.assertEqual(len(b.commands), 21)
+        self.assertGreater(clock[0] - start, 6.0)   # well past the few seconds it used to stop at
+
+    def test_a_waiting_prompt_never_keeps_the_tool_past_its_secs(self) -> None:
+        # The prompt's deadline is the phone's 60 s, but the caller's --secs is the tool's own end: with a prompt that
+        # keeps taking the press without confirming, watch gives up at --secs, not 60 s after the first answer.
+        # Simulated clock, as above.
+        self.board(["@pair.pending"], ["consumed"] * 400)
+        clock = [time.monotonic()]
+        real_sleep = time.sleep
+
+        def sleep(secs: float) -> None:
+            real_sleep(secs / 20)
+            clock[0] += secs
+
+        out = []
+        with mock.patch.object(mg_confirm.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(mg_confirm.time, "sleep", sleep):
+            start = clock[0]
+            self.assertEqual(mg_confirm.watch(self.port, 1, 10.0, out=out.append), 1)
+        self.assertLessEqual(clock[0] - start, 10.0)
+        self.assertEqual(out, ["setup was waiting, but the confirmation didn't take: the press confirmed nothing"])
+
+    def test_confirm_now_fails_when_the_press_only_was_taken(self) -> None:
+        self.board([], ["consumed", "consumed", "consumed"])
+        self.assertFalse(mg_confirm.confirm_now(self.port, tries=1.5))
 
     def test_watch_reports_a_confirmation_that_did_not_take(self) -> None:
         self.board(["@pair.pending"], ["none"])
@@ -155,16 +209,16 @@ class FirmwareContractTest(unittest.TestCase):
         src = (ROOT / "components" / "muse" / "muse_input.c").read_text()
         body = re.search(r'if \(!strcmp\(line, "pair\.confirm"\)\) \{(.*?)\n    \}', src, re.S)
         self.assertIsNotNone(body, "muse_input.c takes >pair.confirm")
-        self.assertIn("muse_link_bench_confirm()", body.group(1))
-        self.assertIn('"@pair.confirm %s\\n", confirmed ? "confirmed" : "none"', body.group(1))
+        self.assertIn("muse_link_bench_confirm(&confirmed)", body.group(1))
+        self.assertIn('"@pair.confirm %s\\n", confirmed ? "confirmed" : taken ? "consumed" : "none"', body.group(1))
         self.assertIn('printf("@pair.pending\\n")', src)
         # A simulated press only in bench builds (the Muse Gadget setup
         # contract, the button): the option is off by default and on only in
         # the bench overlay.
         gated = body.group(1).split("#else")
         self.assertEqual(len(gated), 2, "the press sits behind CONFIG_MUSE_PAIR_CONFIRM_CONSOLE")
-        self.assertIn("#if CONFIG_MUSE_PAIR_CONFIRM_CONSOLE", body.group(1).split("muse_link_bench_confirm()")[0])
-        self.assertNotIn("muse_link_bench_confirm()", gated[1])
+        self.assertIn("#if CONFIG_MUSE_PAIR_CONFIRM_CONSOLE", body.group(1).split("muse_link_bench_confirm(&confirmed)")[0])
+        self.assertNotIn("muse_link_bench_confirm(&confirmed)", gated[1])
         self.assertIn('"@pair.confirm disabled\\n"', gated[1])
         kconfig = (ROOT / "components" / "muse" / "Kconfig").read_text()
         option = re.search(r"config MUSE_PAIR_CONFIRM_CONSOLE\n(.*?)\n\n", kconfig, re.S)

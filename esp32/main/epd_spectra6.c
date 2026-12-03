@@ -181,6 +181,7 @@ static const epd_panel_t s_panel = {
     .status_scale    = 4,
     .init            = spectra6_init,
     .update          = spectra6_update,
+    .slow            = true,
 };
 
 const epd_panel_t *epd_panel_get(void) { return &s_panel; }

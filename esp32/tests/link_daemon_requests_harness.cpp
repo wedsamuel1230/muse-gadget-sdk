@@ -52,6 +52,7 @@ typedef struct esp_tls esp_tls_t;
 
 static const char *TAG = "test";
 static volatile bool s_connected = true;
+static uint32_t req_session_live(void) { return s_connected ? 1 : 0; }   // noise_control.cpp's, outside the region
 static bool s_req_too_large;
 
 // ---- FreeRTOS queue (one item size, FIFO) and timing ----

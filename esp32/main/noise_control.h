@@ -105,6 +105,10 @@ void noise_ctrl_forget(void);
 bool noise_ctrl_reconnect(const char *network_ssid);
 
 bool noise_ctrl_is_connected(void);
+// The session open now and taking requests (a BLE one once its link.register is acknowledged), as a number that
+// changes with every session (Wi-Fi or BLE); 0 when none is. A session closed and replaced between two calls reads
+// as another one.
+uint32_t noise_ctrl_session_live(void);
 #if CONFIG_MUSE_AVATAR_SYNC
 // Copy the VM bound to this session; never returns its token. May be unknown
 // before the first connection after boot.
@@ -253,6 +257,13 @@ int64_t noise_ctrl_req_open_gadget_api_hdr(const char *verb, const char *path,
                                            const char *const *headers, bool end_body,
                                            noise_ctrl_req_cb cb, noise_ctrl_req_hdr_cb hdr_cb,
                                            void *ctx);
+// noise_ctrl_req_open_hdr() (gadget_api: on the Gadget API) bound to the session open now: refused (0) when none
+// is (on BLE: open and its link.register acknowledged), it never waits for one or asks for one, and it ends with
+// that session: never re-sent after its unasked end, and failed (-1) if it's still queued then. A background
+// fetch that must not keep a session or bring one back (the avatar's look).
+int64_t noise_ctrl_req_open_bound_hdr(bool gadget_api, const char *verb, const char *path,
+                                      const char *const *headers, bool end_body,
+                                      noise_ctrl_req_cb cb, noise_ctrl_req_hdr_cb hdr_cb, void *ctx);
 // Queues body bytes (copied). Waits up to wait_ms for room; false if none.
 bool noise_ctrl_req_send(int64_t id, const void *data, size_t len,
                          bool end_body, int wait_ms);

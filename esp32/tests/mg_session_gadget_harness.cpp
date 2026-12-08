@@ -1303,6 +1303,42 @@ static void test_extra() {
         client_send(vm_response(ie, 200, "{}", true));
         CHECK(e.status == 200 && e.end && e.body == "{}" && e.calls == 1);
         write(state_frame(mg_session_state_closed, 17));
+
+        // (f) A GET bound to its session (the avatar's look, noise_ctrl_req_open_bound_hdr): the phone ends the
+        // relay before its first reply byte with BLE up: it fails with that session, nothing is re-queued, no
+        // session is asked for because of it, and the reopen sends nothing of it. With no session it's refused.
+        static const char *const AVATAR = "/api/gadget/avatar";
+        // A session takes the avatar's look once its link.register is acknowledged, not at its open: before that
+        // it reads as none (mg_face_tick starts no look) and a bound request is refused.
+        write(state_frame(mg_session_state_open, 18));
+        client_send(vm_response(CTRL_STREAM_ID, 200, "", false));
+        settle();
+        req_log pre;
+        CHECK(link.active && req_session_live() == 0);   // noise_ctrl_session_live()
+        CHECK(noise_ctrl_req_open_bound_hdr(true, "GET", AVATAR, nullptr, true, on_req, nullptr, &pre) == 0);
+        acked = notes.size();
+        client_send(vm_control("{\"type\":\"res\",\"id\":\"reg-1\",\"result\":{\"status\":\"registered\"}}"));
+        settle();
+        CHECK(req_session_live() != 0 && pre.calls == 0);
+        req_log f;
+        size_t m6 = notes.size();
+        int64_t iff = noise_ctrl_req_open_bound_hdr(true, "GET", AVATAR, nullptr, true, on_req, nullptr, &f);
+        CHECK(iff);
+        settle();
+        CHECK(sent_again(m6, iff, AVATAR) && f.calls == 0);
+        size_t m7 = notes.size();
+        write(state_frame(mg_session_state_closed, 18));
+        CHECK(!link.active && f.calls == 1 && f.status == -1 && f.end);
+        CHECK(!uxQueueMessagesWaiting(s_req_q) && s_req_wait_opens == 0 && !s_req_wait_since);
+        req_log g;
+        CHECK(noise_ctrl_req_open_bound_hdr(true, "GET", AVATAR, nullptr, true, on_req, nullptr, &g) == 0 && !g.calls);
+        s_now += 5 * 1000 * 1000;
+        settle();
+        CHECK(!has_open_request(m7, 1) && !uxQueueMessagesWaiting(s_req_q));
+        acked = reopen(19);
+        for (const auto &m : device_messages(m7)) CHECK(m.stream != iff);
+        CHECK(f.calls == 1 && g.calls == 0);
+        write(state_frame(mg_session_state_closed, 19));
     }
 
     // ...but never while one is open.

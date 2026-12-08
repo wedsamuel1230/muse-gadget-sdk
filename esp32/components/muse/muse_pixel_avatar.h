@@ -34,6 +34,9 @@ void muse_pixel_avatar_identity(const uint8_t source_key[32]);
  * block owner-only restoration until a valid authoritative key is supplied.
  * Unlike NULL/boot-without-identity this is a fail-closed known-identity state. */
 void muse_pixel_avatar_identity_unavailable(void);
+/* After a revocation (the face erased): waits, at most 1 s, for an export under way to stop. It stops at its next
+ * chunk, since the revocation ended its context. */
+void muse_pixel_avatar_export_wait(void);
 /* config_store calls this after a journal marker transition or a provisional
  * key write (NVS already closed). Fence old probes/uploads immediately, retain
  * generation knowledge, and defer raw owner reads until journals are absent. */

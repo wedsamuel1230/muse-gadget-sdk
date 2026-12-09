@@ -114,6 +114,39 @@ class LcdBandsRecoveryTest(unittest.TestCase):
         self.assertGreaterEqual(lines["vlate"]["late_sleeps"], 20, lines["vlate"])   # (the late wakes did run)
         self.assertEqual((lines["vlate"]["bad"], lines["vlate"]["met"]), (0, 0), lines["vlate"])
 
+    def test_a_give_up_after_the_copy_is_claimed_waits_for_it_and_drops_the_piece(self):
+        # LVGL's flush wait times out after the sender checked the band's count and claimed its copy (one locked
+        # step), before the copy runs: the give-up sees the copy in flight and waits for it; the band is no longer
+        # the latest, so its piece isn't sent, and nothing is read from the buffer after.
+        lines, _ = self.run_case("claimedcopy")
+        r = lines["claimedcopy"]
+        self.assertEqual((r["inflight"], r["drawn"], r["reused"], r["copying"]), (1, 0, 0, 0), r)
+
+    def test_a_give_up_hands_the_buffer_back_only_after_a_copy_in_it_ends(self):
+        # LVGL gives a band up while a piece's copy is in flight, a slow one (50 ticks, the sender preempted
+        # mid-copy): its buffer comes back only once that copy has ended, and the piece isn't sent.
+        lines, _ = self.run_case("slowcopy")
+        r = lines["slowcopy"]
+        self.assertEqual(r["handed_mid"], 0, r)
+        self.assertGreaterEqual(r["waited"], 50, r)
+        self.assertEqual(r["drawn"], 0, r)
+
+    def test_a_timed_out_band_s_late_done_ends_nothing(self):
+        # LVGL's flush wait gives band A up with its last piece still out; A's done comes after, before B is queued
+        # (B's flush already armed): it ends nothing, and B ends with its own piece.
+        lines, _ = self.run_case("revoke")
+        self.assertEqual((lines["revoke1"]["timeout_ready"], lines["revoke1"]["late_ready"]), (0, 0), lines["revoke1"])
+        self.assertEqual((lines["revoke2"]["ready"], lines["revoke2"]["busy"]), (1, 0), lines["revoke2"])
+
+    def test_a_band_lvgl_gave_up_never_ends_or_reads_into_the_next(self):
+        # A's last piece still on the wire when LVGL, its flush wait timed out, queues B (one piece): A's late done
+        # doesn't end B; B ends with its own piece. A given up before it was taken isn't read at all.
+        lines, _ = self.run_case("stale")
+        self.assertEqual((lines["stale1"]["busy"], lines["stale1"]["flush_ready"], lines["stale1"]["sent"]), (1, 0, 1))
+        self.assertEqual((lines["stale2"]["busy"], lines["stale2"]["flush_ready"]), (0, 1))
+        self.assertEqual(lines["stale3"]["sent"], 0)
+        self.assertEqual((lines["stale4"]["sent"], lines["stale4"]["busy"]), (1, 0))
+
     def test_bands_flush_and_lvgl_waits_on_a_semaphore(self):
         lines, log = self.run_case("normal")
         self.assertEqual(lines["band"]["wait"], 0)

@@ -18,6 +18,11 @@
  * (tests/test_lcd_bands_recovery.py). */
 #include <stdarg.h>
 
+/* "claimedcopy": LVGL's flush wait times out after the sender checked a band's count and claimed its copy (one
+ * locked step), before the copy runs. */
+static void copy_point(void);
+#define BAND_COPY_POINT() copy_point()
+
 #include "../components/muse/boards/muse_lcd_bands.c"
 
 int64_t fake_now_us = 1000000;
@@ -159,9 +164,14 @@ static int s_late_step, s_late_ready, s_late_out;
 int fake_te_level;
 static int64_t s_delay_extra_us;   /* "vstart": the task resumes this late from each delay */
 static int s_late_sleeps;   /* "vstart": sleeps the late wake applied to */
+static int s_cp_copy_ticks;
 void vTaskDelay(TickType_t ticks)
 {
     fake_now_us += (int64_t)ticks * 1000 + s_delay_extra_us;
+    if (s_cp_copy_ticks > 0 && (s_cp_copy_ticks -= (int)ticks) <= 0) {
+        s_cp_copy_ticks = 0;
+        s_band_copying = false;   /* ("slowcopy": the sender's copy has ended) */
+    }
     s_late_sleeps += s_delay_extra_us > 0;
     fake_after_wait();
     if (s_late_step == 1 && s_settling) {
@@ -183,9 +193,17 @@ esp_err_t esp_lcd_panel_io_register_event_callbacks(esp_lcd_panel_io_handle_t io
     return ESP_OK;
 }
 
+static int s_cp_armed, s_cp_inflight, s_cp_reuse_after, s_cp_drawn, s_cp_reused;
+static void lvgl_reuses_buffer(void);
 esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x1, int y1, int x2, int y2, const void *data)
 {
-    (void)p; (void)x1; (void)y1; (void)x2; (void)y2; (void)data;
+    (void)p; (void)x1; (void)y1; (void)x2; (void)y2;
+    s_cp_drawn++;
+    s_cp_reused += ((const uint8_t *)data)[0] == 0xEE;   /* (a piece copied from the buffer after LVGL reused it) */
+    if (s_cp_reuse_after) {   /* (LVGL's wait for the copy over: it reuses its buffer now) */
+        s_cp_reuse_after = 0;
+        lvgl_reuses_buffer();
+    }
     wire_send();
     return ESP_OK;
 }
@@ -249,12 +267,49 @@ bool esp_lv_adapter_display_notify_color_trans_done_from_isr(lv_display_t *d)
 #define ROWS 116   /* a band: 4 pieces of 32 rows (and one of 20) */
 static uint8_t s_band[W * 2 * ROWS];
 
+static void lvgl_reuses_buffer(void) { memset(s_band, 0xEE, sizeof s_band); }
+/* "slowcopy": LVGL gives the band up while a piece's copy is in flight, and that copy takes 50 ticks (the sender
+ * preempted mid-memcpy): s_cp_copy_ticks counts it down in vTaskDelay, the other task's copy ending at 0. */
+static int s_cp_after, s_cp_waited, s_cp_handed_mid;
+static void copy_point(void)
+{
+    if (s_cp_after) {
+        s_cp_after = 0;
+        s_cp_copy_ticks = 50;
+        int64_t t0 = fake_now_us;
+        band_give_up();                       /* LVGL's give-up, with the copy in flight */
+        s_cp_waited = (int)((fake_now_us - t0) / 1000);
+        s_cp_handed_mid = s_cp_copy_ticks > 0;   /* (handed back before the copy ended) */
+        s_cp_inflight = 1;
+        lvgl_reuses_buffer();                 /* LVGL has its buffer back: it draws into it */
+        return;
+    }
+    if (!s_cp_armed) return;
+    s_cp_armed = 0;
+    s_cp_inflight = band_revoke();   /* LVGL's flush wait times out here */
+    if (s_cp_inflight) {
+        s_cp_reuse_after = 1;        /* it waits for the copy, then reuses the buffer */
+    } else {
+        lvgl_reuses_buffer();        /* nothing in flight: it reuses the buffer at once */
+    }
+}
+
 /* LVGL sends a band (its flush_cb through the adapter); 0 if queued. */
 static int lvgl_flush(void)
 {
     esp_err_t err = s_draw_cb(&s_fake_disp, NULL, 0, 0, W, ROWS, s_band, NULL);
     if (err != ESP_OK) {
         lv_display_flush_ready(&s_fake_disp);   /* the adapter, on a failed draw */
+    }
+    return err;
+}
+
+/* A band of n rows (one piece when n <= 32). */
+static int lvgl_flush_rows(int n)
+{
+    esp_err_t err = s_draw_cb(&s_fake_disp, NULL, 0, 0, W, n, s_band, NULL);
+    if (err != ESP_OK) {
+        lv_display_flush_ready(&s_fake_disp);
     }
     return err;
 }
@@ -465,6 +520,77 @@ int main(int argc, char **argv)
         s_delay_extra_us = 0;
         s_te_live = false;
         printf("vlate bad=%d met=%u late_sleeps=%d\n", bad, (unsigned)(s_te_video.torn - met0), s_late_sleeps);
+        printf("--log--\n");
+        return 0;
+    }
+    if (!strcmp(t, "slowcopy")) {
+        /* LVGL gives a band up while a piece's copy, slow this once, is in flight: its buffer is handed back only
+         * once that copy has ended, and the piece isn't sent. */
+        memset(s_band, 0x11, sizeof s_band);
+        s_cp_after = 1;
+        lvgl_flush();
+        send_step();
+        wire_drain();
+        printf("slowcopy waited=%d handed_mid=%d drawn=%d\n", s_cp_waited, s_cp_handed_mid, s_cp_drawn);
+        printf("--log--\n");
+        return 0;
+    }
+    if (!strcmp(t, "claimedcopy")) {
+        /* LVGL's flush wait for a band times out after the sender claimed the copy of its first piece, before the
+         * copy: LVGL waits for that copy before reusing its buffer, the piece isn't sent (the band is no longer
+         * the latest), and nothing is read from the buffer after. */
+        memset(s_band, 0x11, sizeof s_band);
+        s_cp_armed = 1;
+        lvgl_flush();
+        send_step();
+        wire_drain();
+        printf("claimedcopy inflight=%d drawn=%d reused=%d copying=%d\n", s_cp_inflight, s_cp_drawn, s_cp_reused,
+               (int)s_band_copying);
+        printf("--log--\n");
+        return 0;
+    }
+    if (!strcmp(t, "revoke")) {
+        /* LVGL's flush wait for band A times out with A's last piece still out; A's done comes after that, before
+         * LVGL queues B (B already armed): it ends nothing, and B ends with its own piece. */
+        s_lose_piece = s_pieces_sent + 3;   /* (A's last of four pieces: its done held back) */
+        lvgl_flush();
+        send_step();
+        int fr0 = s_flush_ready;
+        lvgl_wait();                         /* FLUSH_WAIT_MS: LVGL gives A up */
+        int fr1 = s_flush_ready;
+        s_lose_piece = -1;
+        s_lost = 0;
+        wire_drain();                        /* A's late done */
+        printf("revoke1 timeout_ready=%d late_ready=%d busy=%d\n", fr1 - fr0, s_flush_ready - fr1, (int)s_band_busy);
+        int fr2 = s_flush_ready;
+        lvgl_flush_rows(20);                 /* B */
+        send_step();
+        wire_drain();
+        printf("revoke2 ready=%d busy=%d\n", s_flush_ready - fr2, (int)s_band_busy);
+        printf("--log--\n");
+        return 0;
+    }
+    if (!strcmp(t, "stale")) {
+        /* LVGL gave band A up (its flush wait timed out) and queued B, one piece, while A's last piece was still on
+         * the wire: A's late done must not end B, and B is done only once its own piece is. */
+        lvgl_flush();
+        send_step();                 /* A's pieces out; its last still in flight */
+        int fr0 = s_flush_ready;
+        lvgl_flush_rows(20);         /* B */
+        int sent0 = s_pieces_sent;
+        send_step();                 /* B: A's last done first, then B's piece */
+        printf("stale1 busy=%d flush_ready=%d sent=%d\n", (int)s_band_busy, s_flush_ready - fr0, s_pieces_sent - sent0);
+        wire_drain();
+        printf("stale2 busy=%d flush_ready=%d\n", (int)s_band_busy, s_flush_ready - fr0);
+        /* Both queued, A given up before it was taken: A's buffer isn't read, B goes. */
+        lvgl_flush();
+        lvgl_flush_rows(20);
+        sent0 = s_pieces_sent;
+        send_step();
+        printf("stale3 sent=%d\n", s_pieces_sent - sent0);
+        send_step();
+        wire_drain();
+        printf("stale4 sent=%d busy=%d\n", s_pieces_sent - sent0, (int)s_band_busy);
         printf("--log--\n");
         return 0;
     }

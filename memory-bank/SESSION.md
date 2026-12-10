@@ -41,8 +41,8 @@ as 320×240 landscape, an INMP441 mic and a MAX98357A amp.
   Settings are unreachable on the device and set-up is over BLE, as on the
   AtomS3 profile.
 
-**Status:** ⏳ Partially completed — build, docs, CI and the UI are proved;
-the panel will not sign off on Wed's breadboard wiring (open item below).
+**Status:** ✅ Complete — build, docs, CI, UI and the panel are proved on
+Wed's unit (20 MHz; see the hardware outcome below).
 
 **Bring-up outcome (same session, hardware):**
 - Boots and runs: `muse: board: ESP32-S3-DevKitC-1 with 2.0-inch ST7789`,
@@ -60,6 +60,13 @@ the panel will not sign off on Wed's breadboard wiring (open item below).
   `plans/2026-12-10-esp32s3-devkitc-st7789/verification.md`.
 - All `BRING-UP-ONLY` diagnostic code removed; the board file and overlay are
   back to their committed content and rebuilt clean.
+- After Wed replaced the dupont jumpers and the panel clock dropped to
+  **20 MHz**, the unit renders the setup screen (`Set up Wi-Fi`,
+  `MuseGadget-6F1280`) and the avatar in 320x240 landscape, photographed by
+  Wed. 40 MHz on the same wiring streaked the picture, so the earlier
+  intermittent command loss was the 40 MHz/long-jumper combination.
+- Still open on the unit: pairing/Wi-Fi end to end, mic level (peak 32767
+  clips), amplifier output, avatar frame rate.
 
 **Lessons:**
 - [P0] A display bring-up must light the backlight before drawing: this

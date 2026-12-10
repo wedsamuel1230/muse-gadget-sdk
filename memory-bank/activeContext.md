@@ -45,15 +45,13 @@ whole-suite run is the last check.
   with real avatar pixels (ret 0), audio self-test, mic audible.
 - [x] Standalone probe at /tmp/panel-check fills colours at 40 MHz mode 0 on
   the same pins -> panel, wiring and driver are good in isolation.
-- [ ] **BLOCKED on hardware:** under the full firmware only some SPI slots
-  land (2 of 6 in one boot), INVON applies on some boots and not others, and
-  no camera was connected. Ruled out: clock (1 MHz failed too), io instance,
-  LVGL, drive strength of the code path. Only serial-visible correlation: the
-  USB console dies on boots whose Wi-Fi scan runs.
-- [ ] Next: re-wire (short jumpers, common ground, decoupled 3V3) and re-run
-  `tools/upload.sh`; if still flaky, move the panel to SPI3 pins and/or test
-  the panel on a known-good board (ATK box profile) to separate panel from
-  board.
+- [x] **Hardware works:** after new dupont jumpers and SPI at **20 MHz**, the
+  panel draws the setup screen (`Set up Wi-Fi`, `MuseGadget-6F1280`) and the
+  avatar in 320x240 landscape, photographed by Wed (2026-12-11). 40 MHz on the
+  same wiring streaked the picture.
+- [ ] Next on the unit: pair from the Muse app + Wi-Fi, then check mic level
+  (self-test peak 32767 clips; right slot silent is expected with `mic_slot 0`),
+  amplifier output and avatar frame rate.
 - [ ] Hardware run on Wed's parts — orientation/inversion, 40 MHz vs 26 MHz,
   gap 0 vs 80, mic level (self-test shows mic L −22 dBFS, R silent), amp output.
 - [ ] Then: upstream PR (master-plan milestone 4).

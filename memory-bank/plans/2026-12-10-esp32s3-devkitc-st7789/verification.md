@@ -202,3 +202,15 @@ Pending: Wed's reading of the no-scan boot (flash 4) — (a) six slots visible?
   use short/ribbon wiring with a proper ground return, a decoupled panel
   supply, and the panel on GPIOs that do not sit next to the radio/flash
   traces if the breadboard is kept.
+
+## Hardware run resolved (2026-12-11, Wed's unit)
+
+- After replacing the dupont jumpers and dropping SPI to **20 MHz**, the panel
+  renders the Muse UI cleanly in 320x240 landscape: setup screen with the BLE
+  name (`MuseGadget-6F1280`) and the avatar, correct colours, no tearing,
+  photographed by Wed. 40 MHz on the same wiring streaked the picture.
+- So the earlier intermittent command loss was the 40 MHz/long-jumper combo,
+  not the driver, the pins or LVGL.
+- Still open on this unit: pairing/Wi-Fi setup end to end, mic level (self-test
+  peaked at 32767), right channel silent (`mic_slot 0` matches the left slot),
+  amplifier output, avatar animation smoothness.

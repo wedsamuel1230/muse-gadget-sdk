@@ -1023,14 +1023,13 @@ BOOT (GPIO0) is the only key, so it is push-to-talk and pairing confirmation;
 with no touch and no menu key, the Settings pages are unreachable on the
 device and setup is over BLE.
 
-The profile builds, boots, records and plays audio, and draws its UI. Its first
-hardware run on a breadboard could not sign the panel off: the ST7789 accepted
-only some of the SPI command stream (2 of 6 labelled colour test slots in one
-boot, colour inversion applied on some boots and not others, LVGL's flush
-pixels logged as sent but not on the glass), while a standalone probe on the
-same pins filled the panel at 40 MHz. Treat that as a wiring finding, not a
-driver one: use short jumpers with a solid ground return and a decoupled 3V3
-supply, then re-check the panel before blaming the firmware.
+The profile runs: it boots to the Muse avatar, shows the setup screen with its
+BLE name, records and plays audio. Its panel runs at **20 MHz**: on the first
+breadboard build, 40 MHz tore the picture into diagonal streaks while the same
+module drew cleanly from a short-cabled probe, so the default trades clock for
+a clean picture over dupont jumpers. Raise `LCD_PCLK_HZ` in
+`components/muse/boards/board_esp32s3_devkitc_st7789.c` only with short,
+shielded wiring.
 
 GPIO 19/20 (native USB), 26-32 (flash) and 33-37 (octal PSRAM) stay clear. The
 panel runs at 40 MHz; a module with a long flex cable that shows snow needs the

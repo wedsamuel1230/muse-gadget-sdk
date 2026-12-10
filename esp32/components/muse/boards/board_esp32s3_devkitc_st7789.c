@@ -76,9 +76,10 @@ static const char *TAG = "board";
 /* As the UI draws it: the 240x320 panel turned 90 degrees. */
 #define LCD_H_RES 320
 #define LCD_V_RES 240
-/* 40 MHz is what these modules usually tolerate; 26 MHz is the documented
- * fallback if a module shows snow on a long flex cable. */
-#define LCD_PCLK_HZ (40 * 1000 * 1000)
+/* 20 MHz: on a breadboard with dupont jumpers, 40 MHz tore the picture into
+ * diagonal streaks while the same module ran 40 MHz clean on short probes.
+ * Raise it only with short, shielded wiring; these panels take 26-40 MHz. */
+#define LCD_PCLK_HZ (20 * 1000 * 1000)
 /* Two strips of 320 x 8 (5 KB each) in internal DMA RAM: 32-line buffers run
  * internal RAM down far enough that Link and Muse's sessions cannot connect
  * (board_atk_dnesp32s3_box2.c). */

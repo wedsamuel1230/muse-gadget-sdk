@@ -10,7 +10,7 @@ needs ESP-IDF v6.0.3 or later`).
 | R1 | Kconfig, CMake branch, component rule | `tests/test_esp32s3_devkitc_st7789.py::test_kconfig_and_component_rule_know_it` | pass (13-test run, 2026-12-10) |
 | R2 | Board identity (320×240, no touch, 2.0") | `test_landscape_geometry`, `test_no_touch_and_no_power_off`, `.name` assertion | pass |
 | R3 | ST7789 landscape panel, 8-line internal buffers | `test_landscape_geometry`, and the board build compiling `board_esp32s3_devkitc_st7789.c` | pass |
-| R4 | Backlight LEDC on GPIO21 | `test_pins_follow_the_proposal` (`LCD_BL 21`) + build | pass |
+| R4 | Backlight LEDC on GPIO8 | `test_pins_follow_the_wiring` (`LCD_BL 8`) + build | pass |
 | R5 | MAX98357A on I2S0, INMP441 on I2S1 with 32-bit slots | `test_pins_follow_the_proposal` + build (compiles `dummy_codec_new`, `mic_read`) | pass (build-level only) |
 | R6 | BOOT is the talk button, no touch/aux | `test_no_touch_and_no_power_off` | pass |
 | R7 | Overlay: 16 MB flash, octal PSRAM, USB-Serial/JTAG, dummy codec | `test_overlay_selects_the_board`; generated `build-muse-esp32s3-devkitc-st7789/sdkconfig` shows `CONFIG_MUSE_BOARD_ESP32S3_DEVKITC_ST7789=y`, `CONFIG_SPIRAM_MODE_OCT=y`, `CONFIG_CODEC_DUMMY_SUPPORT=y`, `CONFIG_MUSE_DEVICE_MODEL_NAME="ESP32-S3-DevKitC-1 with 2.0-inch ST7789"` | pass |

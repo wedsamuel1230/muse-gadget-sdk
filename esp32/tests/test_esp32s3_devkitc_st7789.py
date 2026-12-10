@@ -70,11 +70,11 @@ class DevkitcSt7789Wiring(unittest.TestCase):
         self.assertIn('.use_psram = false', source)
         self.assertIn('.require_double_buffer = true', source)
 
-    def test_pins_follow_the_proposal(self):
+    def test_pins_follow_the_wiring(self):
         source = BOARD.read_text()
         for pin, name in (
-            (12, 'LCD_SCLK'), (11, 'LCD_MOSI'), (10, 'LCD_CS'), (9, 'LCD_DC'),
-            (8, 'LCD_RST'), (21, 'LCD_BL'), (0, 'BOOT_GPIO'),
+            (12, 'LCD_SCLK'), (11, 'LCD_MOSI'), (3, 'LCD_CS'), (9, 'LCD_DC'),
+            (10, 'LCD_RST'), (8, 'LCD_BL'), (0, 'BOOT_GPIO'),
             (15, 'AMP_BCLK'), (16, 'AMP_WS'), (7, 'AMP_DOUT'),
             (5, 'MIC_BCLK'), (4, 'MIC_WS'), (6, 'MIC_DIN'),
         ):

@@ -22,11 +22,13 @@
  *
  * The pin map and the parts come from
  * https://github.com/wedsamuel1230/muse-gadget-sdk/issues/1 (the proposal for
- * this board): LCD SCLK 12, MOSI 11, CS 10, DC 9, RST 8, backlight 21; mic WS
- * 4 / SCK 5 / SD 6; amp BCLK 15 / LRC 16 / DIN 7. GPIO 19 and 20 are the
- * chip's USB, 26-32 the flash and 33-37 the octal PSRAM, so nothing lands on
- * them. SPI2's IO_MUX pins are 11 and 12, which is why the panel takes that
- * bus.
+ * this board), with the panel's control pins as the builder wired them: LCD
+ * SCLK 12, MOSI 11, CS 3, DC 9, RST 10, backlight 8; mic WS 4 / SCK 5 / SD 6;
+ * amp BCLK 15 / LRC 16 / DIN 7. GPIO 3 is a strapping pin on the S3, sampled
+ * at reset only; CS idles high, so it does not hold the chip in a boot mode.
+ * GPIO 19 and 20 are the chip's USB, 26-32 the flash and 33-37 the octal
+ * PSRAM, so nothing lands on them. SPI2's IO_MUX pins are 11 and 12, which is
+ * why the panel takes that bus.
  *
  * The panel runs turned: a 240x320 part drawn as 320x240 landscape, the way
  * board_atk_dnesp32s3_box.c turns the same controller (swap_xy plus
@@ -66,10 +68,10 @@ static const char *TAG = "board";
 #define LCD_HOST SPI2_HOST
 #define LCD_SCLK GPIO_NUM_12
 #define LCD_MOSI GPIO_NUM_11
-#define LCD_CS GPIO_NUM_10
+#define LCD_CS GPIO_NUM_3
 #define LCD_DC GPIO_NUM_9
-#define LCD_RST GPIO_NUM_8
-#define LCD_BL GPIO_NUM_21
+#define LCD_RST GPIO_NUM_10
+#define LCD_BL GPIO_NUM_8
 
 /* As the UI draws it: the 240x320 panel turned 90 degrees. */
 #define LCD_H_RES 320

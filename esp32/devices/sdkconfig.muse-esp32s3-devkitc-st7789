@@ -22,8 +22,8 @@
 #   Chip     ESP32-S3-WROOM-1 N16R8: 16 MB flash, 8 MB octal PSRAM at 80 MHz
 #   USB      the chip's own USB-Serial/JTAG (usbmodem), 303a:1001
 #   Panel    ST7789 240x320 on SPI2, drawn turned: 320x240 landscape (see
-#            boards/board_esp32s3_devkitc_st7789.c). CLK 12, MOSI 11, CS 10,
-#            DC 9, RST 8, backlight 21 (LEDC PWM)
+#            boards/board_esp32s3_devkitc_st7789.c). CLK 12, MOSI 11, CS 3,
+#            DC 9, RST 10, backlight 8 (LEDC PWM)
 #   Audio    no codec chip: a MAX98357A amplifier on I2S0, built on
 #            esp_codec_dev's dummy codec, and an INMP441 microphone on I2S1,
 #            read directly. BCLK/LRC/DIN 15/16/7, mic WS/SCK/SD 4/5/6

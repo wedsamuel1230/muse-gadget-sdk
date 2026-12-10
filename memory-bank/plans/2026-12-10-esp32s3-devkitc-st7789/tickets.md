@@ -8,7 +8,7 @@ with its own acceptance check.
 **Files:** `esp32/components/muse/boards/board_esp32s3_devkitc_st7789.c` (new)
 **Change:** `muse_board_t` with `.name = "ESP32-S3-DevKitC-1 + ST7789 2.0\""`,
 `width 320 / height 240`, `round false`, `touch false`, `diagonal_in 2.0`,
-`talk_button "boot"`; `init()` (LEDC backlight on GPIO21, BOOT button),
+`talk_button "boot"`; `init()` (LEDC backlight on GPIO8, BOOT button),
 `display_start()` (SPI2, ST7789 40 MHz, invert, swap_xy + mirror, no gap,
 8-line buffers, `ROTATE_0`), `set_brightness`, `panel_sleep`, `poll_buttons`,
 `wait_buttons`, `audio_init`/`mic_read`/`set_mic_gain` copied from the

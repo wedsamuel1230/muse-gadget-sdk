@@ -1014,10 +1014,10 @@ I2S), no touch, no battery gauge and no power latch.
 |---|---|---|---|
 | LCD SCLK | 12 | Amp BCLK | 15 |
 | LCD MOSI | 11 | Amp LRC | 16 |
-| LCD CS | 10 | Amp DIN | 7 |
+| LCD CS | 3 | Amp DIN | 7 |
 | LCD DC | 9 | Mic WS | 4 |
-| LCD RST | 8 | Mic SCK | 5 |
-| LCD BL (LEDC) | 21 | Mic SD | 6 |
+| LCD RST | 10 | Mic SCK | 5 |
+| LCD BL (LEDC) | 8 | Mic SD | 6 |
 
 BOOT (GPIO0) is the only key, so it is push-to-talk and pairing confirmation;
 with no touch and no menu key, the Settings pages are unreachable on the
@@ -1027,6 +1027,9 @@ snow needs the 26 MHz documented in the board file. Nothing here has run on
 hardware yet: the profile is build-checked only, and a panel that comes up
 rolled needs `set_gap(0, 80)` in
 `components/muse/boards/board_esp32s3_devkitc_st7789.c`.
+
+Build and flash with `tools/upload.sh` (MONITOR=1 opens the console), or
+`tools/muse/board.sh build devkitc-st7789` on its own.
 
 See [issue #1](https://github.com/wedsamuel1230/muse-gadget-sdk/issues/1) for
 the proposal and the parts list.

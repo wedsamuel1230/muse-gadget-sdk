@@ -16,6 +16,8 @@ Source: fork issue
 | USB | the chip's own USB-Serial/JTAG (`303a:1001`, `usbmodem`) |
 
 Proposed pin map (issue): LCD SCLK 12, MOSI 11, CS 10, DC 9, RST 8, BL 21;
+**As wired** (Wed, 2026-12-10, after the first build): LCD CS 3, DC 9, RST 10,
+BL 8. SCLK 12 and MOSI 11 unchanged.
 mic WS 4 / SCK 5 / SD 6; amp BCLK 15 / LRC 16 / DIN 7; BOOT 0. GPIO 33-37
 (octal PSRAM), 19/20 (native USB), 26-32 (flash) stay clear.
 

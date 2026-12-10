@@ -1021,12 +1021,21 @@ I2S), no touch, no battery gauge and no power latch.
 
 BOOT (GPIO0) is the only key, so it is push-to-talk and pairing confirmation;
 with no touch and no menu key, the Settings pages are unreachable on the
-device and setup is over BLE. GPIO 19/20 (native USB), 26–32 (flash) and 33–37 (octal PSRAM) stay
-clear. The panel runs at 40 MHz; a module with a long flex cable that shows
-snow needs the 26 MHz documented in the board file. Nothing here has run on
-hardware yet: the profile is build-checked only, and a panel that comes up
-rolled needs `set_gap(0, 80)` in
-`components/muse/boards/board_esp32s3_devkitc_st7789.c`.
+device and setup is over BLE.
+
+The profile builds, boots, records and plays audio, and draws its UI. Its first
+hardware run on a breadboard could not sign the panel off: the ST7789 accepted
+only some of the SPI command stream (2 of 6 labelled colour test slots in one
+boot, colour inversion applied on some boots and not others, LVGL's flush
+pixels logged as sent but not on the glass), while a standalone probe on the
+same pins filled the panel at 40 MHz. Treat that as a wiring finding, not a
+driver one: use short jumpers with a solid ground return and a decoupled 3V3
+supply, then re-check the panel before blaming the firmware.
+
+GPIO 19/20 (native USB), 26-32 (flash) and 33-37 (octal PSRAM) stay clear. The
+panel runs at 40 MHz; a module with a long flex cable that shows snow needs the
+26 MHz documented in the board file. A module that comes up rolled needs
+`set_gap(0, 80)` in `components/muse/boards/board_esp32s3_devkitc_st7789.c`.
 
 Build and flash with `tools/upload.sh` (MONITOR=1 opens the console), or
 `tools/muse/board.sh build devkitc-st7789` on its own.

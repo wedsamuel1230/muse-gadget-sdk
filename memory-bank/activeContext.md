@@ -37,8 +37,26 @@ whole-suite run is the last check.
 - [x] T6: `board.sh build devkitc-st7789` under v6.0.3
 - [x] T6: host suite run; failures are environment-only, none in the touched modules
 - [x] T7: SESSION `Verified:` line and `verification.md` rows
-- [ ] **Next:** hardware run on Wed's parts — orientation/inversion, 40 MHz vs 26 MHz, gap 0 vs 80, mic level, amplifier output
-- [ ] Then: upstream PR (master-plan milestone 4)
+- [x] Simulator: `MUSE_SIM_BOARD=devkitc` (320×240) in `simulator/src/sim_board.c`,
+  rendered home/listening/thinking/captions; `ctest` 76/76. Settings stay
+  closed: no touch, no aux key (`muse_ui.c:1056`). Commit `4f461dfe`.
+- [x] `tools/upload.sh`: a lone port argument keeps the default board.
+- [x] Software path proved: board name, `UI up: 320x240`, LVGL flush logger
+  with real avatar pixels (ret 0), audio self-test, mic audible.
+- [x] Standalone probe at /tmp/panel-check fills colours at 40 MHz mode 0 on
+  the same pins -> panel, wiring and driver are good in isolation.
+- [ ] **BLOCKED on hardware:** under the full firmware only some SPI slots
+  land (2 of 6 in one boot), INVON applies on some boots and not others, and
+  no camera was connected. Ruled out: clock (1 MHz failed too), io instance,
+  LVGL, drive strength of the code path. Only serial-visible correlation: the
+  USB console dies on boots whose Wi-Fi scan runs.
+- [ ] Next: re-wire (short jumpers, common ground, decoupled 3V3) and re-run
+  `tools/upload.sh`; if still flaky, move the panel to SPI3 pins and/or test
+  the panel on a known-good board (ATK box profile) to separate panel from
+  board.
+- [ ] Hardware run on Wed's parts — orientation/inversion, 40 MHz vs 26 MHz,
+  gap 0 vs 80, mic level (self-test shows mic L −22 dBFS, R silent), amp output.
+- [ ] Then: upstream PR (master-plan milestone 4).
 
 ## Recovery Instructions
 

@@ -8,8 +8,11 @@
    Kconfig/CMake, overlay, helper wiring, CI, docs, test (fork issue #1).
 3. [x] **Build proof** — `tools/muse/board.sh build devkitc-st7789` green
    under ESP-IDF v6.0.3; host suite failures are environment-only.
-4. [ ] **Hardware run** on Wed's parts (orientation, inversion, 40 MHz, gap
-   0/80, mic level, amplifier).
+4. [ ] **Hardware run — blocked.** Builds, boots, audio and UI render; the
+   panel's SPI command stream is unreliable in the breadboard wiring (2 of 6
+   slots in the last boot, INVON inconsistent, no camera attached). Needs
+   rewiring (short jumpers, common ground, decoupling) or another board to
+   compare. Evidence in `plans/2026-12-10-esp32s3-devkitc-st7789/verification.md`.
 5. [ ] **Upstream PR** — after the hardware run; not before.
 
 ## Upcoming Work

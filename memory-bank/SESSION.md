@@ -1,0 +1,39 @@
+# Session Log
+
+## 2026-12-10 — Pipeline init + ESP32-S3-DevKitC-1/ST7789 board profile
+
+**Objective:** Stand up this repository's agent pipeline (`AGENTS.md`,
+`PIPELINE.md`, `memory-bank/`) and implement fork issue #1: a full-UI board
+profile for an ESP32-S3-DevKitC-1 (N16R8) with a 2.0" 240×320 ST7789 panel run
+as 320×240 landscape, an INMP441 mic and a MAX98357A amp.
+
+**Actions:**
+- Initialized `memory-bank/` from the `memory-bank-management` templates and
+  wrote the repository's `AGENTS.md` and `PIPELINE.md`.
+- Discovered the board recipe and the closest existing profiles
+  (`board_waveshare_s3_lcd19.c` for the register-less INMP441/MAX98357 audio,
+  `board_atk_dnesp32s3_box*.c` for a 320×240 ST7789 landscape panel).
+- Split the issue into tickets under
+  `memory-bank/plans/2026-12-10-esp32s3-devkitc-st7789/`.
+
+**Verified:**
+- `python3 -m unittest tests.test_esp32s3_devkitc_st7789` → 7 tests, OK.
+- `IDF_EXPORT=$HOME/.espressif/v6.0.3/esp-idf/export.sh tools/muse/board.sh build devkitc-st7789` → `Project build complete`, `muse-gadget.bin` 0x221000 B, 47 % of the app partition free, no compiler warnings from the new file.
+- Generated `build-muse-esp32s3-devkitc-st7789/sdkconfig` → `CONFIG_MUSE_BOARD_ID="esp32s3_devkitc_st7789"`, `CONFIG_SPIRAM_MODE_OCT=y`, `CONFIG_HOMEHUB_BUTTON_GPIO=0`, `CONFIG_CODEC_DUMMY_SUPPORT=y`.
+- `tools/muse/board.sh dir devkitc-st7789` → `build-muse-esp32s3-devkitc-st7789`.
+- Whole suite (v6.0.3 exported): 2377 tests, 26 failures + 4 errors + 46 skips, all in modules this change does not touch (Apple clang 21 `-Werror` on harness fakes, missing FreeInk and libopus); `test_avatar_install`, `test_board_sh_logs`, `test_ble_gadget_boards`, `test_minimal_profile`, `test_link_oled_status`, `test_atk_dnesp32s3_box2` pass.
+- Earlier board build under the machine's default ESP-IDF v6.0.2 failed only at `cmake/validate_config.cmake:190` (needs ≥ v6.0.3); v6.0.3 was installed to `/Users/wed/.espressif/v6.0.3/esp-idf` for this run.
+
+**Decisions:**
+- [DEC] Landscape 320×240 (Wed's call), via `esp_lcd_panel_swap_xy` +
+  `esp_lcd_panel_mirror(true, false)`, the way the ATK boxes turn the same
+  panel; `ESP_LV_ADAPTER_ROTATE_0` in the profile.
+- [DEC] Draw buffers: 8 lines × 320 px, internal RAM, double-buffered — the
+  ATK box2 lesson at this width.
+- [DEC] One button (BOOT) means talk only; there is no touch or menu key, so
+  Settings are unreachable on the device and set-up is over BLE, as on the
+  AtomS3 profile.
+
+**Status:** ✅ Complete (build-level; hardware run outstanding)
+
+---

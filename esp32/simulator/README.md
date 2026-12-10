@@ -95,9 +95,9 @@ These are geometry regressions, not measurements of C6 gesture FPS.
 
 ## The v1.0 screens and the ring's cost
 
-`MUSE_SIM_BOARD=stopwatch|w175|watcher|mosaico|c6|wg1200` picks the panel (466 round,
-466 round with side keys, 412 round, 480 rounded square, 368x448, the WeatherXM
-WG1200's 480 square). `render_screens.sh OUT_DIR`
+`MUSE_SIM_BOARD=stopwatch|w175|watcher|mosaico|c6|wg1200|devkitc` picks the
+panel (466 round, 466 round with side keys, 412 round, 480 rounded square,
+368x448, the WeatherXM WG1200's 480 square, the DevKitC + ST7789's 320x240). `render_screens.sh OUT_DIR`
 renders every v1.0 screen of the StopWatch, Watcher, Mosaico and C6
 (home with and without the clock, unpaired, mic ring, muted, captions, low battery, charging, Call
 unavailable, Status, Settings and its pages) into `OUT_DIR/<code>/`.

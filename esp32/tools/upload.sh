@@ -25,7 +25,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 board=${1:-devkitc-st7789}
-[ $# -gt 0 ] && shift
+# A lone port is the likely invocation with a cable plugged in: it names the
+# port, not the board, so the default board stays and the port is still passed.
+case $board in
+    /dev/*|cu.*|COM*) board=devkitc-st7789 ;;
+    *) [ $# -gt 0 ] && shift ;;
+esac
 
 idf=${IDF_EXPORT:-$HOME/.espressif/v6.0.3/esp-idf/export.sh}
 if [ -f "$idf" ]; then

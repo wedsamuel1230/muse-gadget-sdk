@@ -115,8 +115,9 @@ static const muse_board_t s_sim_board = {
  * MUSE_SIM_BOARD picks the panel: watcher (default, 412 round), stopwatch
  * (466 round, rim keys), w175 (the Waveshare S3 1.75C: 466 round, side
  * keys), mosaico (480 square, 70 px corners), c6 (368x448
- * rectangle) or wg1200 (the WeatherXM WG1200: 480 square, square corners),
- * so the UI screens render at each board's size.
+ * rectangle), wg1200 (the WeatherXM WG1200: 480 square, square corners) or
+ * devkitc (the ESP32-S3-DevKitC-1 + ST7789: 320x240 landscape), so the UI
+ * screens render at each board's size.
  */
 static muse_board_t s_board;
 
@@ -171,6 +172,21 @@ const muse_board_t *sim_board_get(void)
         s_board.talk_button = "boot";
         s_board.aux_button = "pwr";
         s_board.talk_hint = (muse_button_hint_t){ LV_ALIGN_TOP_RIGHT, -12, 40 };
+    } else if (which && !strcmp(which, "devkitc")) {
+        /* As boards/board_esp32s3_devkitc_st7789.c: a 2.0" 240x320 ST7789
+         * turned to 320x240 landscape, square corners, the ring kept, BOOT as
+         * the only key (no touch, no menu key). */
+        s_board.name = "ESP32-S3-DevKitC-1 with 2.0-inch ST7789 Simulator";
+        s_board.width = 320;
+        s_board.height = 240;
+        s_board.round = false;
+        s_board.corner_px = 0;
+        s_board.no_ring = false;
+        s_board.diagonal_in = 2.0f;
+        s_board.panel_w_mm = 0;   /* as the board: no measured width */
+        s_board.talk_button = "boot";
+        s_board.aux_button = NULL;
+        s_board.talk_hint = (muse_button_hint_t){ LV_ALIGN_BOTTOM_LEFT, 10, -10 };
     } else if (which && !strcmp(which, "wg1200")) {
         /* As boards/board_wxm_wg1200.c: a 4.0" 480x480 square panel with
          * square corners, the ring kept (no_ring false), a 288 px avatar,

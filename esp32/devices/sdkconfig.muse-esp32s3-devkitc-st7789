@@ -72,3 +72,7 @@ CONFIG_CODEC_DUMMY_SUPPORT=y
 # SW draw unit is enough, and Wi-Fi's static TX buffers stay at 8.
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+
+# The reply captions are often Chinese; Unifont's CJK set (about 1.2 MB) draws
+# them instead of empty boxes.
+CONFIG_MUSE_CJK_FONT=y

@@ -96,9 +96,10 @@ static const char *TAG = "board";
 #define MIC_WS GPIO_NUM_4
 #define MIC_DIN GPIO_NUM_6
 
-/* An INMP441 is about -26 dBFS at 94 dB SPL; Muse's default 30 dB of gain
- * brings speech up to where the ES8311 boards have it. */
-#define MIC_GAIN_OFFSET_DB 0
+/* An INMP441 is about -26 dBFS at 94 dB SPL, and this one ran at full scale
+ * with Muse's default 30 dB (self-test peak 32767), so the gain is trimmed by
+ * 12 dB: set_mic_gain applies `db - MIC_GAIN_OFFSET_DB`. */
+#define MIC_GAIN_OFFSET_DB 12
 
 #define BL_LEDC_MODE LEDC_LOW_SPEED_MODE
 #define BL_LEDC_CHANNEL LEDC_CHANNEL_0

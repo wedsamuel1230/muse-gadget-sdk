@@ -214,3 +214,50 @@ Pending: Wed's reading of the no-scan boot (flash 4) — (a) six slots visible?
 - Still open on this unit: pairing/Wi-Fi setup end to end, mic level (self-test
   peaked at 32767), right channel silent (`mic_slot 0` matches the left slot),
   amplifier output, avatar animation smoothness.
+
+## Mic gain trim (2026-12-11)
+
+| Setting | Self-test reading |
+|---|---|
+| `MIC_GAIN_OFFSET_DB 0` (30 dB effective) | `mic L ... peak 32767, dc 1015` — full scale |
+| `MIC_GAIN_OFFSET_DB -12` (a sign slip: 42 dB effective) | `peak 30340, dc 273` — still clipped |
+| `MIC_GAIN_OFFSET_DB 12` (18 dB effective) | `mic L -40.3 dBFS (peak 1215, dc 15)` — no clipping |
+
+`set_mic_gain` applies `db - MIC_GAIN_OFFSET_DB`, so the offset is subtracted;
+the working value is **12** (18 dB at the default 30 dB setting). Right channel
+stays silent with `mic_slot 0`, as expected.
+
+## Speaker: hardware proved, Muse path still silent (2026-12-11, late)
+
+- A standalone I2S tone probe (/tmp/spk-check: 1 kHz, 16 kHz stereo, I2S0 on
+  BCLK 15 / LRC 16 / DIN 7, no Muse, no Wi-Fi) was flashed and **Wed heard it**
+  (asked to stop the sound). So the MAX98357A, its power and the three I2S
+  lines are good.
+- Under Muse the same turn produced captions and the speaking avatar but no
+  sound, so the fault is in the playback path or its mute gate, not the amp:
+  `muse_audio.c:682` mutes on `mirror_only || !muse_settings_speaker_on() ||
+  muse_motion_quiet()`. Next checks, in order: the speaker setting and volume
+  (`muse_settings.c` defaults: speaker_on true, volume 70), whether the reply's
+  audio actually reaches `esp_codec_dev_write` (log a byte count), and whether
+  the codec's `set_volume` reaches 0.
+- CJK captions: `CONFIG_MUSE_CJK_FONT=y` added to the overlay (Unifont, ~1.2 MB
+  flash) and flashed; a Chinese reply has not been looked at since.
+- The board was left running the Muse firmware, silent, for the night.
+
+## Speaker: resolved (2026-12-11)
+
+- A 1 kHz tone injected through `muse_audio_write` (the reply's own entry point:
+  mute gate, speech chain, esp_codec_dev, dummy codec, I2S0) was **audible**.
+  So the amp, the I2S lines, the gate and the codec path are all good.
+- Wed then reported that Muse's replies play on **neither** the phone **nor**
+  the board: the conversation's replies are text-only, which is why the ptt
+  chirp and the injected tone sound while no voice is heard.
+- One self-inflicted detour, worth recording: a diagnostic `esp_codec_dev_open`
+  placed before Muse's own open left the codec unopened for Muse, so reply
+  PCM was paced into the void with captions still drawn. Any board-side audio
+  probe must run **after** `muse_audio` opens the codecs (`muse_audio_write`
+  from a delayed task is safe; a bare `esp_codec_dev_open` in `audio_init`
+  is not).
+- CJK captions: `CONFIG_MUSE_CJK_FONT=y` is now in both the overlay and the
+  build's sdkconfig; the option had been ignored because a persisted
+  `sdkconfig` never picks up a new overlay line on its own.

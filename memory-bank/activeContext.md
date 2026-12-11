@@ -49,9 +49,22 @@ whole-suite run is the last check.
   panel draws the setup screen (`Set up Wi-Fi`, `MuseGadget-6F1280`) and the
   avatar in 320x240 landscape, photographed by Wed (2026-12-11). 40 MHz on the
   same wiring streaked the picture.
-- [ ] Next on the unit: pair from the Muse app + Wi-Fi, then check mic level
-  (self-test peak 32767 clips; right slot silent is expected with `mic_slot 0`),
-  amplifier output and avatar frame rate.
+- [x] Paired and on Wi-Fi: `wifi:connected with ChanNetwork, rssi -51`,
+  `sta ip: 192.168.128.120` (2026-12-11).
+- [ ] **Mic clipping:** `muse_audio: self-test @ 30 dB: mic L ... peak 32767`
+  (full scale). Tune `MIC_GAIN_OFFSET_DB` in the board file, or check INMP441
+  L/R wiring first; re-run the self-test after every change and record the new
+  peak in `verification.md`.
+- [x] **Speaker hardware proved:** a standalone I2S tone (1 kHz on BCLK 15 /
+  LRC 16 / DIN 7) was audible, so the amp, power and lines are good.
+- [x] **Speaker resolved:** a 1 kHz tone through `muse_audio_write` is audible
+  (gate, speech chain, codec, I2S0 all good). Muse's replies carry no TTS audio
+  at all — neither the phone nor the board plays one — so the silence is a
+  text-only conversation, not the board. A board-side audio probe must run
+  after `muse_audio` opens the codecs; a bare `esp_codec_dev_open` in
+  `audio_init` breaks Muse's own open.
+- [ ] **Backlight at boot:** LEDC duty is 0 until the UI applies brightness; the
+  board should light the panel in `init()` so a pre-UI failure is visible.
 - [ ] Hardware run on Wed's parts — orientation/inversion, 40 MHz vs 26 MHz,
   gap 0 vs 80, mic level (self-test shows mic L −22 dBFS, R silent), amp output.
 - [ ] Then: upstream PR (master-plan milestone 4).
